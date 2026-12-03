@@ -1,6 +1,7 @@
 package api
 
 import (
+	"git.aegis-hq.xyz/coldforge/cloistr-common/buildinfo"
 	"github.com/coldforge/vault/internal/config"
 	"net/http"
 	"os"
@@ -299,6 +300,11 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 	// container start. Exact path, registered before the SPA catch-all.
 	router.GET("/config.js", RuntimeConfigHandler(client))
 	router.HEAD("/config.js", RuntimeConfigHandler(client))
+
+	// Build identity (commit, ref, pipeline, builtAt), so a deploy can be
+	// proven rather than assumed. Public, uncached, before the SPA catch-all.
+	router.GET("/version.json", gin.WrapH(buildinfo.Handler()))
+	router.HEAD("/version.json", gin.WrapH(buildinfo.Handler()))
 
 	// Catch-all: serve the web UI (SPA) when a build dir is configured,
 	// otherwise return a JSON 404 (API-only mode).

@@ -45,8 +45,16 @@ RUN go mod download
 # Copy source code
 COPY backend/ ./
 
+# Build identity for /version.json. The shared kaniko template passes these;
+# declared after the dependency download so they don't bust its layer cache.
+# -require fails the build rather than ship a binary with an unknown commit.
+ARG CI_COMMIT_SHA
+ARG CI_COMMIT_REF_NAME
+ARG CI_PIPELINE_ID
+
 # Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o main ./cmd/server
+RUN LDF=$(go run git.aegis-hq.xyz/coldforge/cloistr-common/buildinfo/ldflags -require) && \
+    CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -ldflags "-w -s $LDF" -o main ./cmd/server
 
 # Final stage
 FROM alpine:latest

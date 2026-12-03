@@ -1,0 +1,3 @@
+# Keep git metadata out of the build context: buildinfo's ldflags must take
+# the commit from CI_COMMIT_SHA, never from whatever HEAD the context holds.
+.git

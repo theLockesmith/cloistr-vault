@@ -47,12 +47,13 @@ func passkeyUser(t *testing.T) (*httptest.Server, string, *authenticator, []byte
 
 	authn := newAuthenticator(t)
 	var creation publicKeyOptions
-	call(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", reg.Token, nil, http.StatusOK, &creation)
+	proof := proveEmail(t, srv, reg.Token)
+	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", reg.Token, proof, nil, http.StatusOK, &creation)
 	userHandle, err := b64.DecodeString(creation.PublicKey.User.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	call(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", reg.Token,
+	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", reg.Token, proof,
 		authn.attestation(t, creation.PublicKey.Challenge), http.StatusCreated, nil)
 	return srv, email, authn, userHandle
 }

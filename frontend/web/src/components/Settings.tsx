@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useVault } from '../contexts/VaultContext';
+import { useConfirmIdentity } from '../contexts/ReauthContext';
 import { PrfCancelledError, PrfUnsupportedError } from '../crypto/prf';
 import { canonicalCredentialId } from '../crypto/vault';
 import { Shield, Key, Zap, CheckCircle, AlertCircle, Search, ArrowLeft, Fingerprint, Plus, Trash2, Edit2, X, Mail } from 'lucide-react';
@@ -34,6 +35,7 @@ export default function Settings() {
   const [showAddPasskey, setShowAddPasskey] = useState(false);
   const [editingCredential, setEditingCredential] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
+  const confirmIdentity = useConfirmIdentity();
   const { isLocked, enrolledPasskeys, enrollPasskeyUnlock, revokePasskeyUnlock } = useVault();
   const [busyCredential, setBusyCredential] = useState<string | null>(null);
 
@@ -106,7 +108,9 @@ export default function Settings() {
 
     setRegistering(true);
     try {
-      await registerWebAuthnCredential(newCredentialName.trim());
+      const proof = await confirmIdentity();
+      if (!proof) return;
+      await registerWebAuthnCredential(newCredentialName.trim(), proof);
       setNewCredentialName('');
       setShowAddPasskey(false);
       await loadCredentials();
@@ -123,7 +127,9 @@ export default function Settings() {
     }
 
     try {
-      await deleteWebAuthnCredential(credentialId);
+      const proof = await confirmIdentity();
+      if (!proof) return;
+      await deleteWebAuthnCredential(credentialId, proof);
       await loadCredentials();
     } catch (error) {
       // Error handled in context

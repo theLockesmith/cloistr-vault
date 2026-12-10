@@ -19,7 +19,7 @@ func CORSMiddleware() gin.HandlerFunc {
 	return gin.HandlerFunc(func(c *gin.Context) {
 		c.Header("Access-Control-Allow-Origin", "*")
 		c.Header("Access-Control-Allow-Credentials", "true")
-		c.Header("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With")
+		c.Header("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, "+reauthHeader)
 		c.Header("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE, PATCH")
 		
 		if c.Request.Method == "OPTIONS" {
@@ -39,9 +39,12 @@ const nip05Directory = "https://cloistr.xyz"
 // SecurityHeadersMiddleware adds security headers. signerURL is the public
 // signer the browser checks for an SSO session; it comes from runtime config so
 // a staging deployment allows its own signer and not production's.
-func SecurityHeadersMiddleware(signerURL string) gin.HandlerFunc {
+//
+// relayURL is the relay that carries the signer's answer when the user confirms
+// a change with their Cloistr sign-in.
+func SecurityHeadersMiddleware(signerURL, relayURL string) gin.HandlerFunc {
 	csp := "default-src 'self'; " +
-		"connect-src 'self' " + signerURL + " " + nip05Directory + "; " +
+		"connect-src 'self' " + signerURL + " " + relayURL + " " + nip05Directory + "; " +
 		"style-src 'self' 'unsafe-inline'; " +
 		"img-src 'self' data: blob:"
 	return gin.HandlerFunc(func(c *gin.Context) {

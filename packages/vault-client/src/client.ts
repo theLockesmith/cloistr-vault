@@ -54,9 +54,8 @@ export class VaultClient {
     return this.session;
   }
 
-  async login(): Promise<VaultUser> {
-    const pubkey = await this.signer.getPublicKey();
-
+  /** Gets a login challenge for pubkey and signs it. */
+  private async signChallenge(pubkey: string): Promise<string> {
     const challengeResp = await this.api('/api/v1/auth/nostr/challenge', {
       method: 'POST',
       body: JSON.stringify({ public_key: pubkey }),
@@ -73,13 +72,19 @@ export class VaultClient {
       content: '',
       created_at: Math.floor(Date.now() / 1000),
     });
+    return JSON.stringify(signedEvent);
+  }
+
+  async login(): Promise<VaultUser> {
+    const pubkey = await this.signer.getPublicKey();
+    const signedEvent = await this.signChallenge(pubkey);
 
     const loginResp = await this.api('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({
         method: 'nostr',
         nostr_pubkey: pubkey,
-        signed_event: JSON.stringify(signedEvent),
+        signed_event: signedEvent,
       }),
     });
     if (!loginResp.ok) {
@@ -102,6 +107,7 @@ export class VaultClient {
         method: 'nostr',
         nostr_pubkey: pubkey,
         vault_data: blob,
+        signed_event: await this.signChallenge(pubkey),
       }),
     });
     if (!resp.ok) {

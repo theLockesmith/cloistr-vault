@@ -49,7 +49,8 @@ func TestPasskeyRegistration_ConcurrentFinish_OneChallengeOneCredential(t *testi
 
 	for round := 0; round < replayRounds; round++ {
 		var creation publicKeyOptions
-		call(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", token, nil, http.StatusOK, &creation)
+		proof := proveEmail(t, srv, token)
+		callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", token, proof, nil, http.StatusOK, &creation)
 
 		// replayFanout distinct passkeys, each answering the same challenge.
 		bodies := make([][]byte, replayFanout)
@@ -75,6 +76,7 @@ func TestPasskeyRegistration_ConcurrentFinish_OneChallengeOneCredential(t *testi
 				}
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("X-Reauth-Proof", proof)
 				resp, err := srv.Client().Do(req)
 				if err != nil {
 					t.Error(err)
@@ -106,13 +108,15 @@ func TestPasskeyRegistration_FailedFinishSpendsChallenge(t *testing.T) {
 	token := emailAccount(t, srv)
 
 	var creation publicKeyOptions
-	call(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", token, nil, http.StatusOK, &creation)
+	proof := proveEmail(t, srv, token)
+	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", token, proof, nil, http.StatusOK, &creation)
 
 	// An attestation over the wrong challenge fails validation.
-	call(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", token,
+	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", token, proof,
 		newAuthenticator(t).attestation(t, b64.EncodeToString([]byte("not-the-challenge"))), http.StatusBadRequest, nil)
 
-	got := call(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", token,
+	proof = proveEmail(t, srv, token)
+	got := callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", token, proof,
 		newAuthenticator(t).attestation(t, creation.PublicKey.Challenge), http.StatusBadRequest, nil)
 	if !strings.Contains(got, "session not found") {
 		t.Fatalf("challenge reused after a failed finish: %s", got)

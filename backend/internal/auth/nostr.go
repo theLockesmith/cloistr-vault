@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -18,6 +19,12 @@ import (
 
 // GenerateNostrChallengePublic generates a challenge for any Nostr pubkey
 func (a *AuthService) GenerateNostrChallengePublic(pubkey string) (*Challenge, error) {
+	return a.issueNostrChallenge(pubkey, purposeLogin, uuid.Nil)
+}
+
+// issueNostrChallenge issues a challenge good only for purpose, and only for
+// userID when that is set.
+func (a *AuthService) issueNostrChallenge(pubkey, purpose string, userID uuid.UUID) (*Challenge, error) {
 	if len(pubkey) != 64 {
 		return nil, fmt.Errorf("invalid pubkey format: expected 64 hex characters")
 	}
@@ -36,12 +43,13 @@ func (a *AuthService) GenerateNostrChallengePublic(pubkey string) (*Challenge, e
 	challenge := &Challenge{
 		ID:        uuid.New().String(),
 		Value:     challengeHex,
+		UserID:    userID,
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 		Metadata: map[string]interface{}{
 			"pubkey":    pubkey,
 			"auth_type": "nostr",
 			"issued_at": time.Now().Unix(),
-			"purpose":   "authentication",
+			"purpose":   purpose,
 		},
 	}
 
@@ -53,77 +61,99 @@ func (a *AuthService) GenerateNostrChallengePublic(pubkey string) (*Challenge, e
 	return challenge, nil
 }
 
-// AuthenticateWithNostr verifies a NIP-42 style signed event and authenticates the user.
-func (a *AuthService) AuthenticateWithNostr(pubkey, signedEventJSON string) (*models.User, string, error) {
-	if pubkey == "" || signedEventJSON == "" {
-		return nil, "", fmt.Errorf("pubkey and signed_event are required")
-	}
-
+// verifyNostrChallengeEvent checks that signedEventJSON is a NIP-42 style event
+// by pubkey over a live challenge issued for purpose and userID, and uses the
+// challenge up.
+func (a *AuthService) verifyNostrChallengeEvent(pubkey, signedEventJSON, purpose string, userID uuid.UUID) error {
 	var event crypto.NostrEvent
 	if err := json.Unmarshal([]byte(signedEventJSON), &event); err != nil {
-		return nil, "", fmt.Errorf("invalid signed event: %w", err)
+		return fmt.Errorf("%w: invalid signed event: %v", ErrInvalidCredentials, err)
 	}
 
 	if event.Kind != 22242 {
-		return nil, "", fmt.Errorf("invalid event kind: expected 22242, got %d", event.Kind)
+		return fmt.Errorf("%w: invalid event kind: expected 22242, got %d", ErrInvalidCredentials, event.Kind)
 	}
 
 	if event.PubKey != pubkey {
-		return nil, "", ErrInvalidCredentials
+		return ErrInvalidCredentials
 	}
 
 	challengeValue := event.TagValue("challenge")
 	if challengeValue == "" {
-		return nil, "", ErrInvalidChallenge
+		return ErrInvalidChallenge
 	}
 
 	ctx := context.Background()
 	storedChallenge, err := a.challenges.Lookup(ctx, challengeValue)
 	if err != nil {
-		return nil, "", err
+		return err
 	}
 	if storedChallenge == nil {
-		return nil, "", ErrInvalidChallenge
+		return ErrInvalidChallenge
 	}
 
 	if time.Now().After(storedChallenge.ExpiresAt) {
 		if _, err := a.challenges.Consume(ctx, storedChallenge.ID); err != nil {
 			log.Printf("failed to drop expired challenge: %v", err)
 		}
-		return nil, "", ErrChallengeExpired
+		return ErrChallengeExpired
 	}
 
 	storedPubkey, ok := storedChallenge.Metadata["pubkey"].(string)
 	if !ok || storedPubkey != pubkey {
-		return nil, "", ErrInvalidChallenge
+		return ErrInvalidChallenge
+	}
+
+	if storedChallenge.Metadata["purpose"] != purpose || storedChallenge.UserID != userID {
+		return ErrInvalidChallenge
+	}
+	if purpose == purposeReauth && event.TagValue(ReauthEventTag) == "" {
+		return ErrInvalidChallenge
 	}
 
 	// NIP-42: created_at within ±5 minutes
 	eventTime := time.Unix(event.CreatedAt, 0)
 	diff := time.Since(eventTime)
 	if diff < -5*time.Minute || diff > 5*time.Minute {
-		return nil, "", ErrInvalidCredentials
+		return ErrInvalidCredentials
 	}
 
 	if err := crypto.VerifyNostrEventSignature(&event); err != nil {
-		return nil, "", ErrInvalidCredentials
+		return ErrInvalidCredentials
 	}
 
 	// All checks passed — consume the challenge. Only the request whose
 	// delete actually removes the row is admitted (single-use across replicas).
 	consumed, err := a.challenges.Consume(ctx, storedChallenge.ID)
 	if err != nil {
-		return nil, "", err
+		return err
 	}
 	if !consumed {
-		return nil, "", ErrInvalidChallenge
+		return ErrInvalidChallenge
+	}
+	return nil
+}
+
+// isNostrRefusal separates "this event proves nothing" from a server fault.
+func isNostrRefusal(err error) bool {
+	return errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrInvalidChallenge) || errors.Is(err, ErrChallengeExpired)
+}
+
+// AuthenticateWithNostr verifies a NIP-42 style signed event and authenticates the user.
+func (a *AuthService) AuthenticateWithNostr(pubkey, signedEventJSON string) (*models.User, string, error) {
+	if pubkey == "" || signedEventJSON == "" {
+		return nil, "", fmt.Errorf("pubkey and signed_event are required")
+	}
+
+	if err := a.verifyNostrChallengeEvent(pubkey, signedEventJSON, purposeLogin, uuid.Nil); err != nil {
+		return nil, "", err
 	}
 
 	log.Printf("Nostr authentication verified for pubkey: %s", pubkey[:16]+"...")
 
 	// Check if user exists with this pubkey
 	var user models.User
-	err = a.db.QueryRow(`
+	err := a.db.QueryRow(`
 		SELECT u.id, u.email, u.created_at, u.updated_at
 		FROM users u
 		JOIN auth_methods am ON u.id = am.user_id

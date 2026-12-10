@@ -52,6 +52,7 @@ func seedChallenge(a *AuthService, pubkey, value string, expiresIn time.Duration
 		Metadata: map[string]interface{}{
 			"pubkey":    pubkey,
 			"auth_type": "nostr",
+			"purpose":   purposeLogin,
 		},
 	})
 }

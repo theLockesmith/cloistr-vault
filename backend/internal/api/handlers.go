@@ -68,7 +68,7 @@ func (h *Handlers) Register(c *gin.Context) {
 			errors.Conflict(errors.CodeResourceExists, "User already exists").Abort(c)
 		case auth.ErrInvalidAuthMethod:
 			errors.BadRequest(errors.CodeValidationFailed, "Invalid authentication method").Abort(c)
-		case auth.ErrPasswordNotAccepted, auth.ErrInvalidAuthKey:
+		case auth.ErrPasswordNotAccepted, auth.ErrInvalidAuthKey, auth.ErrKeyProofRequired:
 			errors.BadRequest(errors.CodeValidationFailed, err.Error()).Abort(c)
 		default:
 			errors.InternalError(errors.CodeInternalError, "Registration failed").Abort(c)

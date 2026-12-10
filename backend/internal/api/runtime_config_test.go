@@ -16,7 +16,7 @@ import (
 func runtimeConfigRouter(cc config.ClientConfig) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.Use(SecurityHeadersMiddleware(cc.SignerURL))
+	r.Use(SecurityHeadersMiddleware(cc.SignerURL, cc.RelayURL))
 	r.GET("/config.js", RuntimeConfigHandler(cc))
 	r.HEAD("/config.js", RuntimeConfigHandler(cc))
 	return r
@@ -102,7 +102,9 @@ func TestCSP_AllowsSharedHeaderNIP05Directory(t *testing.T) {
 			connect = f[1:]
 		}
 	}
-	want := map[string]bool{"'self'": false, "https://signer.cloistr.xyz": false, "https://cloistr.xyz": false}
+	want := map[string]bool{"'self'": false, "https://signer.cloistr.xyz": false, "https://cloistr.xyz": false,
+		// Carries the signer's answer when confirming with a Cloistr sign-in.
+		"wss://relay.cloistr.xyz": false}
 	for _, s := range connect {
 		if _, ok := want[s]; !ok {
 			t.Fatalf("connect-src allows %q, which nothing needs: %v", s, connect)

@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { withSignerRetry, isRetryableSignerError } from '@cloistr/ui';
 import { getServiceConfig } from '@cloistr/collab-common/config';
 import { deriveAuthKey, normalizeEmail } from '../crypto/vault';
+import { withProof } from '../services/reauth';
 
 interface User {
   id?: string;
@@ -58,9 +59,10 @@ interface AuthContextType {
   loginWithWebAuthn: (email: string) => Promise<void>;
   loginWithWebAuthnDiscoverable: () => Promise<void>;
   startPasskeyAutofill: (signal: AbortSignal) => Promise<PasskeyAutofillOutcome>;
-  registerWebAuthnCredential: (name: string) => Promise<WebAuthnCredential>;
+  /** `proof` comes from useConfirmIdentity(), as for deleteWebAuthnCredential. */
+  registerWebAuthnCredential: (name: string, proof: string) => Promise<WebAuthnCredential>;
   listWebAuthnCredentials: () => Promise<WebAuthnCredential[]>;
-  deleteWebAuthnCredential: (credentialId: string) => Promise<void>;
+  deleteWebAuthnCredential: (credentialId: string, proof: string) => Promise<void>;
   updateWebAuthnCredential: (credentialId: string, name: string) => Promise<void>;
   isWebAuthnAvailable: boolean;
   logout: () => void;
@@ -770,14 +772,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const registerWebAuthnCredential = async (name: string): Promise<WebAuthnCredential> => {
+  const registerWebAuthnCredential = async (name: string, proof: string): Promise<WebAuthnCredential> => {
     if (!isWebAuthnAvailable) {
       throw new Error('WebAuthn is not supported in this browser');
     }
 
     try {
       // Step 1: Get registration options from server
-      const beginResponse = await axios.post('/user/webauthn/register/begin');
+      const beginResponse = await axios.post('/user/webauthn/register/begin', undefined, withProof(proof));
       const options = beginResponse.data;
 
       // Convert base64url strings to ArrayBuffers
@@ -828,7 +830,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           attestationObject: arrayBufferToBase64Url(response.attestationObject),
           clientDataJSON: arrayBufferToBase64Url(response.clientDataJSON),
         },
-      });
+      }, withProof(proof));
 
       if (prfEnabled) {
         toast.success('Passkey registered — you can enable vault unlock for it in Settings');
@@ -855,9 +857,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const deleteWebAuthnCredential = async (credentialId: string) => {
+  const deleteWebAuthnCredential = async (credentialId: string, proof: string) => {
     try {
-      await axios.delete(`/user/webauthn/credentials/${encodeURIComponent(credentialId)}`);
+      await axios.delete(`/user/webauthn/credentials/${encodeURIComponent(credentialId)}`, withProof(proof));
       toast.success('Passkey removed successfully');
     } catch (error: any) {
       const message = error.response?.data?.error || 'Failed to remove passkey';

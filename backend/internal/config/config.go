@@ -44,6 +44,10 @@ type ClientConfig struct {
 	DiscoveryURL string
 	AppURL       string
 	Environment  string
+	// BaseDomain is optional. @cloistr/ui works it out from the page's own
+	// hostname on a Cloistr host; on any other host (self-hosted, CI) it
+	// refuses to render from 0.51 on unless this is set.
+	BaseDomain string
 }
 
 // LoadClientConfig reads ClientConfig from CLOISTR_* environment variables.
@@ -57,6 +61,7 @@ func LoadClientConfig() ClientConfig {
 		DiscoveryURL: os.Getenv("CLOISTR_DISCOVERY_URL"),
 		AppURL:       os.Getenv("CLOISTR_APP_URL"),
 		Environment:  os.Getenv("CLOISTR_ENVIRONMENT"),
+		BaseDomain:   os.Getenv("CLOISTR_BASE_DOMAIN"),
 	}
 }
 

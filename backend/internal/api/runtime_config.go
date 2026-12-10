@@ -15,14 +15,19 @@ import (
 // no-store matters: a cached copy pins a browser (or an edge cache) to
 // whichever environment it saw first.
 func RuntimeConfigHandler(cc config.ClientConfig) gin.HandlerFunc {
-	payload, _ := json.Marshal(map[string]string{
+	values := map[string]string{
 		"relayUrl":     cc.RelayURL,
 		"blossomUrl":   cc.BlossomURL,
 		"discoveryUrl": cc.DiscoveryURL,
 		"signerUrl":    cc.SignerURL,
 		"appUrl":       cc.AppURL,
 		"environment":  cc.Environment,
-	})
+	}
+	// Left out when unset, so the UI falls back to the page's own hostname.
+	if cc.BaseDomain != "" {
+		values["baseDomain"] = cc.BaseDomain
+	}
+	payload, _ := json.Marshal(values)
 	body := []byte("window.__CLOISTR_CONFIG__=" + string(payload) + ";")
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")

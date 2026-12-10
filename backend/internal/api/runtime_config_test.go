@@ -50,7 +50,7 @@ var prodClient = config.ClientConfig{
 
 func TestLoadClientConfig_ReadsEnvironmentWithoutDefaults(t *testing.T) {
 	for _, k := range []string{"CLOISTR_RELAY_URL", "CLOISTR_SIGNER_URL", "CLOISTR_BLOSSOM_URL",
-		"CLOISTR_DISCOVERY_URL", "CLOISTR_APP_URL", "CLOISTR_ENVIRONMENT"} {
+		"CLOISTR_DISCOVERY_URL", "CLOISTR_APP_URL", "CLOISTR_ENVIRONMENT", "CLOISTR_BASE_DOMAIN"} {
 		t.Setenv(k, "")
 	}
 	if cc := config.LoadClientConfig(); cc != (config.ClientConfig{}) {
@@ -135,6 +135,24 @@ func TestRuntimeConfig_StagingEnvironmentReplacesProductionHosts(t *testing.T) {
 	csp := w.Header().Get("Content-Security-Policy")
 	if !strings.Contains(csp, "https://signer.staging.cloistr.xyz") || strings.Contains(csp, "https://signer.cloistr.xyz") {
 		t.Fatalf("CSP must allow the staging signer and only it: %q", csp)
+	}
+}
+
+// baseDomain is served only when configured: production does not set it, and
+// an empty value there must not appear in /config.js.
+func TestRuntimeConfig_BaseDomainOnlyWhenSet(t *testing.T) {
+	get := func() map[string]string {
+		w := httptest.NewRecorder()
+		runtimeConfigRouter(config.LoadClientConfig()).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/config.js", nil))
+		return parseConfigJS(t, w.Body.String())
+	}
+	t.Setenv("CLOISTR_BASE_DOMAIN", "")
+	if v, ok := get()["baseDomain"]; ok {
+		t.Fatalf("baseDomain = %q served with CLOISTR_BASE_DOMAIN unset", v)
+	}
+	t.Setenv("CLOISTR_BASE_DOMAIN", "vault-ci.invalid")
+	if v := get()["baseDomain"]; v != "vault-ci.invalid" {
+		t.Fatalf("baseDomain = %q", v)
 	}
 }
 

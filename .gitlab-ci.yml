@@ -1,6 +1,7 @@
 stages:
   - test
   - build
+  - smoke
 
 .go-cache: &go-cache
   cache:
@@ -19,6 +20,9 @@ include:
   - project: 'coldforge/ci-templates'
     ref: main
     file: '/templates/kaniko-build.yml'
+  - project: 'coldforge/ci-templates'
+    ref: main
+    file: '/templates/frontend-smoke.yml'
 
 
 
@@ -81,3 +85,55 @@ lint:
   extends: [.go-lint, .cloistr-rules]
   variables:
     GO_TEST_DIR: "backend"
+
+# Load the image this pipeline just built in real Chromium; fail on a blank
+# page, a console error or a missing sign-in form. Rules come from .smoke-test:
+# merge requests and master.
+#
+# Every address below is local to the job. The server refuses to start without
+# a database, so it gets a throwaway Postgres; the signer is a stand-in run by
+# scripts/ci-smoke.js inside the job container, where the browser is.
+smoke-test:
+  extends: .smoke-test
+  needs: ["build"]
+  variables:
+    SMOKE_URL: "http://appundertest:7700"
+    # Docker runners: let the vault container reach the postgres container.
+    # The Kubernetes runner ignores it (all containers share one pod).
+    FF_NETWORK_PER_BUILD: "true"
+  services:
+    - name: postgres:16-bookworm
+      alias: postgres
+      variables:
+        POSTGRES_PASSWORD: vault-ci
+    - name: "$SMOKE_IMAGE"
+      alias: appundertest
+      # Services start together and the server exits if the database is not up.
+      entrypoint: ["sh", "-c"]
+      command: ["until nc -z postgres 5432; do sleep 1; done; exec ./main"]
+      variables:
+        # Not "development": the server refuses that inside Kubernetes.
+        ENVIRONMENT: ci
+        HOST: "0.0.0.0"
+        PORT: "7700"
+        DB_HOST: postgres
+        DB_PORT: "5432"
+        DB_USER: postgres
+        DB_PASSWORD: vault-ci
+        DB_NAME: postgres
+        DB_SSLMODE: disable
+        JWT_SECRET: vault-ci-throwaway
+        WEBAUTHN_RP_ID: appundertest
+        WEBAUTHN_ORIGIN: "http://appundertest:7700"
+        VAULT_SIGNER_URL: "http://localhost:7777"
+        CLOISTR_SIGNER_URL: "http://localhost:7777"
+        CLOISTR_RELAY_URL: "ws://localhost:7777"
+        CLOISTR_BLOSSOM_URL: "http://localhost:7777"
+        CLOISTR_DISCOVERY_URL: "http://localhost:7777"
+        CLOISTR_APP_URL: "http://appundertest:7700"
+        CLOISTR_ENVIRONMENT: ci
+        # @cloistr/ui 0.51+ will not render on a non-Cloistr host without it.
+        CLOISTR_BASE_DOMAIN: vault-ci.invalid
+        USE_CLOISTR_FALLBACK: "false"
+  script:
+    - node scripts/ci-smoke.js

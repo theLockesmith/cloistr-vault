@@ -25,7 +25,7 @@ interface LightningChallenge {
  */
 const PASSKEY_AUTOFILL_RENEW_MS = 4 * 60 * 1000;
 
-export default function Login() {
+export default function Login({ notice }: { notice?: React.ReactNode }) {
   const { login, loginWithNostr, getLightningChallenge, loginWithLightning, loginWithWebAuthn, loginWithWebAuthnDiscoverable, startPasskeyAutofill, isWebAuthnAvailable, loading } = useAuth();
   const [authMethod, setAuthMethod] = useState<'email' | 'nostr' | 'lightning' | 'passkey'>('email');
   const [lightningAddress, setLightningAddress] = useState('');
@@ -187,6 +187,11 @@ export default function Login() {
           </div>
 
           <div className="card-content space-y-6">
+            {notice && (
+              <div role="status" className="rounded-lg border border-cloistr-border bg-cloistr-bg-hover/50 p-3 text-sm text-cloistr-text space-y-1">
+                {notice}
+              </div>
+            )}
             {/* Auth Method Toggle */}
             <div className="grid grid-cols-2 gap-1 bg-cloistr-bg-hover rounded-lg p-1">
               <button

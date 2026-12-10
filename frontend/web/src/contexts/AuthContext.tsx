@@ -74,6 +74,12 @@ interface AuthContextType {
   signerProbeError: unknown | null;
   /** Re-runs the signer probe. Call from a recovery screen, not silently. */
   retrySignerProbe: () => Promise<void>;
+  /**
+   * Set when the server ended the vault session, as opposed to the user logging
+   * out. Holds the page to return to; kept after signing in again so the login
+   * route can redirect there, and replaced or cleared by the next sign-out.
+   */
+  sessionEnded: { returnTo: string } | null;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -97,6 +103,30 @@ function makeRetryableError(cause: unknown): Error & { code: string } {
   err.code = 'CONNECTION_FAILED';
   err.cause = cause;
   return err;
+}
+
+/**
+ * True when an error means the vault session behind `authorization` has ended.
+ *
+ * The server's session check answers 401 AUTH_INVALID. The /auth/ endpoints use
+ * the same code for a wrong password or recovery code, so they never count. The
+ * request must also have carried the session in use now: of several 401s at
+ * once only the first matches, and a late one cannot end a newer session.
+ */
+function isSessionEnded(error: any, authorization: unknown): boolean {
+  return (
+    typeof authorization === 'string' &&
+    error?.response?.status === 401 &&
+    error.response.data?.code === 'AUTH_INVALID' &&
+    !String(error.config?.url ?? '').startsWith('/auth/') &&
+    error.config?.headers?.Authorization === authorization
+  );
+}
+
+/** The current page, or home when it is one only signed-out users see. */
+function pageToReturnTo(): string {
+  const { pathname, search, hash } = window.location;
+  return pathname === '/login' || pathname === '/register' ? '/' : pathname + search + hash;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -123,6 +153,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * 401/403 is a genuine "no session" and leaves this null — login IS correct.
    */
   const [signerProbeError, setSignerProbeError] = useState<unknown | null>(null);
+  const [sessionEnded, setSessionEnded] = useState<{ returnTo: string } | null>(null);
+
+  useEffect(() => {
+    const id = axios.interceptors.response.use(undefined, (error) => {
+      const authorization = axios.defaults.headers.common['Authorization'];
+      if (isSessionEnded(error, authorization)) {
+        // Removed first, synchronously: it is what stops a second 401 matching.
+        delete axios.defaults.headers.common['Authorization'];
+        // Another tab may have signed in again already; leave its session be.
+        if (`Bearer ${localStorage.getItem('vault_token')}` === authorization) {
+          localStorage.removeItem('vault_token');
+          localStorage.removeItem('vault_user');
+          localStorage.removeItem('vault_session_mode');
+        }
+        setSessionEnded({ returnTo: pageToReturnTo() });
+        setToken(null);
+        setUser(null);
+        setSessionMode(null);
+      }
+      return Promise.reject(error);
+    });
+    return () => axios.interceptors.response.eject(id);
+  }, []);
 
   // Keep probe-error state in a ref so the visibilitychange handler always
   // reads the current value without being torn down and re-registered on every
@@ -825,6 +878,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
+    setSessionEnded(null);
     if (sessionMode === 'signer') {
       // Signer-session logout: clear local state and flag only.
       // The .cloistr.xyz cookie remains valid -- vault just forgets the session.
@@ -882,6 +936,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     sessionMode,
     signerProbeError,
     retrySignerProbe,
+    sessionEnded,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

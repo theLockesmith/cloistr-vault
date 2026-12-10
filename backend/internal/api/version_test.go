@@ -35,7 +35,7 @@ func TestVersionJSON(t *testing.T) {
 		security.NewSecurityService(nil),
 		vault.NewAttachmentService(nil),
 		vault.NewSharingService(nil),
-		webDir, "", config.ClientConfig{}, nil,
+		webDir, config.AuthConfig{}, config.ClientConfig{}, nil,
 	)
 
 	for _, method := range []string{http.MethodGet, http.MethodHead} {

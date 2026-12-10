@@ -181,7 +181,9 @@ func (a *AuthService) createNostrUser(pubkey string) (*models.User, string, erro
 		return nil, "", fmt.Errorf("failed to create auth method: %w", err)
 	}
 
-	err = a.createInitialVault(tx, userID, []byte("[]"))
+	// Empty, as for an account made through the Cloistr signer: the client
+	// creates the encrypted vault on first unlock.
+	err = a.createInitialVault(tx, userID, []byte{})
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to create initial vault: %w", err)
 	}

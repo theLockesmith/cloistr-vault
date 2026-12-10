@@ -44,6 +44,14 @@ export interface UnlockedVault<T> {
 export class VaultFormatError extends Error {}
 
 /**
+ * base64 of `[]`, which the server used to store for accounts created by a
+ * Nostr extension sign-in. It never held anything, so it opens as an empty
+ * vault. Exactly this value: anything else unrecognised may be a damaged vault
+ * and must be refused, or the next save would replace it.
+ */
+const EMPTY_PLACEHOLDER = 'W10=';
+
+/**
  * Unlocks a stored blob with the master password, migrating v1 to v2 in the
  * process.
  *
@@ -57,7 +65,7 @@ export async function unlockWithPassword<T>(
   emptyVault: T
 ): Promise<UnlockedVault<T>> {
   // No vault stored yet — create one.
-  if (!blob) {
+  if (!blob || blob === EMPTY_PLACEHOLDER) {
     const { envelope, dek } = await createEnvelope(emptyVault, password);
     return { data: emptyVault, envelope, dek, migrated: false };
   }

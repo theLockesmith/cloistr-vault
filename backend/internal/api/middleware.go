@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	stderrors "errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -163,6 +164,13 @@ func AuthMiddleware(authService *auth.AuthService, signer config.AuthConfig) gin
 					c.Next()
 					return
 				}
+				if !stderrors.Is(err, auth.ErrInvalidCredentials) {
+					// The lookup failed, so nothing is known about the session.
+					// A 401 here would make the web app sign the user out.
+					observability.Error("session lookup failed", "error", err)
+					errors.ServiceUnavailable(errors.CodeServiceUnavailable, "Could not check your session, try again shortly", 5).Abort(c)
+					return
+				}
 				// Fall through to signer path — token might be a signer JWT.
 			}
 		}
@@ -172,7 +180,7 @@ func AuthMiddleware(authService *auth.AuthService, signer config.AuthConfig) gin
 			user, err := authService.FindOrProvisionByNostrPubkey(pubkey)
 			if err != nil {
 				observability.Error("signer user provision failed", "error", err, "pubkey_prefix", pubkey[:min(16, len(pubkey))])
-				errors.Unauthorized(errors.CodeAuthInvalid, "Authentication failed").Abort(c)
+				errors.ServiceUnavailable(errors.CodeServiceUnavailable, "Could not load your account, try again shortly", 5).Abort(c)
 				return
 			}
 			c.Set("user", user)

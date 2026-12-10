@@ -389,10 +389,20 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     setEnrolledPasskeys(Object.keys(vaultCrypto.passkeyUnlockSalts(vaultCrypto.serialize(updated))));
   };
 
-  const addEntry = async (entryData: Omit<VaultEntry, 'id' | 'created_at' | 'updated_at'>): Promise<void> => {
-    if (!vaultData || !sessionRef.current) {
+  /**
+   * The vault as of the last save. Changes start from this and not from the
+   * `vaultData` state, which a caller making several in a row sees unchanged
+   * until React renders, so each would overwrite the one before.
+   */
+  const openVault = (): VaultData => {
+    if (!sessionRef.current) {
       throw new Error('Vault is locked');
     }
+    return sessionRef.current.data;
+  };
+
+  const addEntry = async (entryData: Omit<VaultEntry, 'id' | 'created_at' | 'updated_at'>): Promise<void> => {
+    const current = openVault();
 
     const now = new Date().toISOString();
     const entry: VaultEntry = {
@@ -403,8 +413,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     };
 
     const updatedData = {
-      ...vaultData,
-      entries: [...vaultData.entries, entry],
+      ...current,
+      entries: [...current.entries, entry],
     };
 
     await saveVault(updatedData);
@@ -413,9 +423,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   };
 
   const updateEntry = async (entry: VaultEntry): Promise<void> => {
-    if (!vaultData || !sessionRef.current) {
-      throw new Error('Vault is locked');
-    }
+    const current = openVault();
 
     const updatedEntry = {
       ...entry,
@@ -423,8 +431,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     };
 
     const updatedData = {
-      ...vaultData,
-      entries: vaultData.entries.map((e) => (e.id === entry.id ? updatedEntry : e)),
+      ...current,
+      entries: current.entries.map((e) => (e.id === entry.id ? updatedEntry : e)),
     };
 
     await saveVault(updatedData);
@@ -433,13 +441,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteEntry = async (id: string): Promise<void> => {
-    if (!vaultData || !sessionRef.current) {
-      throw new Error('Vault is locked');
-    }
+    const current = openVault();
 
     const updatedData = {
-      ...vaultData,
-      entries: vaultData.entries.filter((e) => e.id !== id),
+      ...current,
+      entries: current.entries.filter((e) => e.id !== id),
     };
 
     await saveVault(updatedData);
@@ -448,11 +454,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   };
 
   const toggleFavorite = async (id: string): Promise<void> => {
-    if (!vaultData || !sessionRef.current) {
-      throw new Error('Vault is locked');
-    }
+    const current = openVault();
 
-    const entry = vaultData.entries.find((e) => e.id === id);
+    const entry = current.entries.find((e) => e.id === id);
     if (!entry) return;
 
     const updatedEntry = {
@@ -462,8 +466,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     };
 
     const updatedData = {
-      ...vaultData,
-      entries: vaultData.entries.map((e) => (e.id === id ? updatedEntry : e)),
+      ...current,
+      entries: current.entries.map((e) => (e.id === id ? updatedEntry : e)),
     };
 
     await saveVault(updatedData);
@@ -471,9 +475,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   };
 
   const addFolder = async (name: string): Promise<VaultFolder> => {
-    if (!vaultData || !sessionRef.current) {
-      throw new Error('Vault is locked');
-    }
+    const current = openVault();
 
     const folder: VaultFolder = {
       id: crypto.randomUUID(),
@@ -482,8 +484,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     };
 
     const updatedData = {
-      ...vaultData,
-      folders: [...vaultData.folders, folder],
+      ...current,
+      folders: [...current.folders, folder],
     };
 
     await saveVault(updatedData);
@@ -493,19 +495,17 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteFolder = async (id: string): Promise<void> => {
-    if (!vaultData || !sessionRef.current) {
-      throw new Error('Vault is locked');
-    }
+    const current = openVault();
 
     // Move all entries from this folder to no folder
-    const updatedEntries = vaultData.entries.map((e) =>
+    const updatedEntries = current.entries.map((e) =>
       e.folder_id === id ? { ...e, folder_id: undefined } : e
     );
 
     const updatedData = {
-      ...vaultData,
+      ...current,
       entries: updatedEntries,
-      folders: vaultData.folders.filter((f) => f.id !== id),
+      folders: current.folders.filter((f) => f.id !== id),
     };
 
     await saveVault(updatedData);

@@ -79,7 +79,10 @@ interface VaultContextType {
    * changed. Returns a function that unregisters it.
    */
   registerDraft: (read: () => EntryDraft | null) => () => void;
-  /** True while an encrypted draft waits for its owner to unlock again. */
+  /**
+   * True while an encrypted draft waits for the account now signed in, or the
+   * last one that was, to unlock again.
+   */
   draftHeld: boolean;
   /** A draft decrypted by the last unlock, for the edit form to reopen. */
   restoredDraft: EntryDraft | null;
@@ -123,7 +126,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   // wraps, with the draft as its body. Only whoever can open the vault can open
   // it, even if the vault itself was never saved. Memory only, never storage.
   const heldDraftRef = useRef<{ account: string | null; blob: string } | null>(null);
-  const [draftHeld, setDraftHeld] = useState(false);
+  const [heldFor, setHeldFor] = useState<{ account: string | null } | null>(null);
+  // Encrypting the draft, so an unlock right behind it waits and finds it.
+  const holdingRef = useRef<Promise<void>>(Promise.resolve());
+  // The account signed in now, or the last one that was.
+  const ownerRef = useRef<string | null>(null);
+  // Someone else may sign in on this page: the draft stays for its owner, but
+  // they are not told about it.
+  const draftHeld = heldFor !== null && heldFor.account === (signedIn ? account : ownerRef.current);
   const [restoredDraft, setRestoredDraft] = useState<EntryDraft | null>(null);
   const clearRestoredDraft = useCallback(() => setRestoredDraft(null), []);
 
@@ -165,7 +175,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     try {
       const sealed = await vaultCrypto.saveVault<unknown>(session, draft);
       heldDraftRef.current = { account: owner, blob: vaultCrypto.serialize(sealed) };
-      setDraftHeld(true);
+      setHeldFor({ account: owner });
     } catch (error) {
       console.error('Unsaved changes could not be encrypted:', error);
       toast.error('Your unsaved changes could not be kept');
@@ -176,15 +186,16 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   /** Decrypts a held draft if it belongs to the account now signed in. */
   const restoreDraft = async (open: (blob: string) => Promise<UnlockedVault<unknown>>) => {
+    const signOuts = signOutsRef.current;
+    await holdingRef.current;
     const held = heldDraftRef.current;
     if (!held || held.account !== account) return;
-    const signOuts = signOutsRef.current;
     try {
       const opened = await open(held.blob);
       vaultCrypto.wipe(opened);
       if (signOuts !== signOutsRef.current) return;
       heldDraftRef.current = null;
-      setDraftHeld(false);
+      setHeldFor(null);
       setRestoredDraft(opened.data as EntryDraft);
     } catch (error) {
       console.error('Held draft could not be decrypted:', error);
@@ -196,7 +207,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   //
   // A layout effect because the edit form unmounts in this same commit and
   // unregisters its draft in a passive cleanup, which React runs after this.
-  const ownerRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (signedIn) {
       ownerRef.current = account;
@@ -207,7 +217,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const draft = sessionEnded ? (readDraftRef.current?.() ?? restoredDraft) : null;
     if (session && draft) {
       sessionRef.current = null; // holdDraft wipes it once the draft is sealed
-      void holdDraft(session, draft, ownerRef.current);
+      holdingRef.current = holdDraft(session, draft, ownerRef.current);
     }
     lock();
     setEnrolledPasskeys([]);

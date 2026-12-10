@@ -216,7 +216,7 @@ describe('when the server ends the session', () => {
     expect(screen.getByDisplayValue('no-label-yet')).toBeTruthy();
   }, 60000);
 
-  it('does not hand the draft to a different account', async () => {
+  it('does not hand the draft to a different account, or tell them about it', async () => {
     openApp();
     await unlock();
     await typeNewItem();
@@ -229,6 +229,46 @@ describe('when the server ends the session', () => {
     await unlock(); // the same master password, so only the account differs
     expect(await screen.findByText('Your vault is empty')).toBeTruthy();
     expect(screen.queryByDisplayValue(TYPED)).toBeNull();
+
+    endSession();
+    await backgroundRequest();
+    expect(await screen.findByText('You were signed out')).toBeTruthy();
+    expect(screen.queryByText(/unsaved item/)).toBeNull();
+
+    // Its owner can still come back for it.
+    nextLogin = { token: 'token-3', user: ALICE };
+    await signIn();
+    await unlock();
+    expect(await screen.findByDisplayValue(TYPED)).toBeTruthy();
+  }, 60000);
+
+  it('restores the draft even if the owner unlocks before it is encrypted', async () => {
+    const vault = await vaultCrypto.unlockWithPassword<any>(null, PASSWORD, { entries: [], folders: [] });
+    blobs.alice = vaultCrypto.serialize(vault);
+    openApp();
+    await unlock();
+    await typeNewItem();
+
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    const slow = vi.spyOn(crypto.subtle, 'encrypt').mockImplementation(async (...args: any) => {
+      await gate;
+      return (encrypt as any)(...args);
+    });
+    try {
+      endSession();
+      await backgroundRequest();
+      await signIn();
+      await unlock();
+      expect(slow).toHaveBeenCalledTimes(1);
+      expect(screen.queryByDisplayValue(TYPED)).toBeNull();
+      await act(async () => release());
+      expect(await screen.findByDisplayValue(TYPED)).toBeTruthy();
+    } finally {
+      release();
+      slow.mockRestore();
+    }
   }, 60000);
 
   it('ignores a late 401 for the previous session', async () => {

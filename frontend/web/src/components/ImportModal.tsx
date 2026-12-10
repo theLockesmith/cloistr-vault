@@ -227,9 +227,11 @@ const FORMAT_INFO: Record<Format, { label: string; accept: string; hint: string 
 interface ImportModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Shown above the format picker. */
+  notice?: React.ReactNode;
 }
 
-export default function ImportModal({ isOpen, onClose }: ImportModalProps) {
+export default function ImportModal({ isOpen, onClose, notice }: ImportModalProps) {
   const { addEntry } = useVault();
   const [format, setFormat] = useState<Format>('keepass-xml');
   const [parsed, setParsed] = useState<ParsedEntry[] | null>(null);
@@ -400,6 +402,7 @@ export default function ImportModal({ isOpen, onClose }: ImportModalProps) {
             </div>
           ) : (
             <>
+              {notice}
               {/* Format picker */}
               <div className="space-y-2">
                 <label className="text-sm font-medium">Format</label>

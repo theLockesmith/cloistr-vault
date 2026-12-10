@@ -6,6 +6,7 @@ import VaultEntryModal from './VaultEntryModal';
 import FolderTree from './FolderTree';
 import SecurityAudit from './SecurityAudit';
 import ImportModal from './ImportModal';
+import ImportLossNotice from './ImportLossNotice';
 import { totp, totpSecondsRemaining } from '../crypto/totp';
 import { passwordStrength } from '../crypto/password-strength';
 
@@ -265,6 +266,7 @@ export default function Dashboard() {
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 space-y-4">
+        <ImportLossNotice dismissible />
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -763,6 +765,7 @@ export default function Dashboard() {
       <ImportModal
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
+        notice={<ImportLossNotice />}
       />
     </div>
   );

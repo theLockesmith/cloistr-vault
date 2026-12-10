@@ -878,37 +878,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logout = async () => {
-    setSessionEnded(null);
-    if (sessionMode === 'signer') {
-      // Signer-session logout: clear local state and flag only.
-      // The .cloistr.xyz cookie remains valid -- vault just forgets the session.
-      setUser(null);
-      setSessionMode(null);
-      setSignerProbeError(null);
-      localStorage.removeItem('vault_session_mode');
-      toast.success('Logged out successfully');
-      return;
-    }
+    const endedToken = token;
 
+    // Clear this page before telling any server: VaultContext locks the vault
+    // when the session goes, and that must not wait on the network.
+    // In signer mode the .cloistr.xyz cookie stays valid; vault just forgets it.
+    setSessionEnded(null);
+    setToken(null);
+    setUser(null);
+    setSessionMode(null);
+    setSignerProbeError(null);
+    localStorage.removeItem('vault_token');
+    localStorage.removeItem('vault_user');
+    localStorage.removeItem('vault_session_mode');
+    delete axios.defaults.headers.common['Authorization'];
+    toast.success('Logged out successfully');
+
+    if (!endedToken) return;
     try {
-      if (token) {
-        await axios.post('/auth/logout');
-      }
+      await axios.post('/auth/logout', undefined, { headers: { Authorization: `Bearer ${endedToken}` } });
     } catch (error) {
       console.error('Logout error:', error);
-    } finally {
-      setToken(null);
-      setUser(null);
-      setSessionMode(null);
-      setSignerProbeError(null);
-
-      localStorage.removeItem('vault_token');
-      localStorage.removeItem('vault_user');
-      localStorage.removeItem('vault_session_mode');
-
-      delete axios.defaults.headers.common['Authorization'];
-
-      toast.success('Logged out successfully');
     }
   };
 

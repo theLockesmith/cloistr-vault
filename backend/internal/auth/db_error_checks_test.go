@@ -67,8 +67,8 @@ func TestValidateSession_ExpiredCleanupFailureIsLogged(t *testing.T) {
 	logs := captureLogs(t)
 	a, mock := mockAuth(t)
 	mock.ExpectQuery(`FROM users u`).WithArgs("tok").WillReturnRows(
-		sqlmock.NewRows([]string{"id", "email", "created_at", "updated_at", "expires_at", "type", "nostr_pubkey"}).
-			AddRow(uuid.New(), "a@b", time.Now(), time.Now(), time.Now().Add(-time.Hour), "email", nil))
+		sqlmock.NewRows([]string{"id", "email", "created_at", "updated_at", "expires_at", "session_created_at", "type", "nostr_pubkey"}).
+			AddRow(uuid.New(), "a@b", time.Now(), time.Now(), time.Now().Add(-time.Hour), time.Now(), "email", nil))
 	mock.ExpectExec(`DELETE FROM sessions`).WithArgs("tok").WillReturnError(errDBDown)
 
 	if _, err := a.ValidateSession("tok"); err != ErrInvalidCredentials {

@@ -82,6 +82,11 @@ func main() {
 	// Initialize services
 	authService := auth.NewAuthService(db.DB, relayPrefsClient)
 
+	if cfg.Auth.InternalURL != "" {
+		authService.UseSessionsEnded(auth.NewSessionsEnded(cfg.Auth.InternalURL, cfg.Auth.InternalSecret))
+	}
+	observability.Info("signer session-end check", "enabled", cfg.Auth.InternalURL != "")
+
 	// Wire up WebAuthn. Without this every passkey endpoint returns
 	// ErrWebAuthnNotConfigured, because AuthService leaves its webauthn handle
 	// nil until InitWebAuthn runs. Registration and login both fail closed, so

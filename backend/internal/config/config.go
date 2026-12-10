@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -74,9 +75,32 @@ type AuthConfig struct {
 	// its own name because browsers also send production's .cloistr.xyz cookie
 	// to *.staging.cloistr.xyz. Env: CLOISTR_AUTH_COOKIE_NAME.
 	CookieName string
+
+	// InternalURL and InternalSecret reach the signer's internal API, which
+	// says when a user's sessions were ended (account deleted, or signed out
+	// everywhere). Both empty turns the check off; one alone refuses to start.
+	// Env: SIGNER_INTERNAL_URL, SIGNER_INTERNAL_API_SECRET.
+	InternalURL    string
+	InternalSecret string
 }
 
 const defaultAuthCookieName = "auth_token"
+
+func (a AuthConfig) checkInternalAPI() error {
+	switch {
+	case a.InternalURL == "" && a.InternalSecret == "":
+		return nil
+	case a.InternalURL == "":
+		return fmt.Errorf("config: SIGNER_INTERNAL_API_SECRET is set but SIGNER_INTERNAL_URL is missing; set both or neither")
+	case a.InternalSecret == "":
+		return fmt.Errorf("config: SIGNER_INTERNAL_URL is set but SIGNER_INTERNAL_API_SECRET is missing; set both or neither")
+	}
+	// A lookup that always fails allows every session, so catch a bad URL here.
+	if u, err := url.Parse(a.InternalURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("config: SIGNER_INTERNAL_URL is not an http(s) URL")
+	}
+	return nil
+}
 
 type ServerConfig struct {
 	Port string
@@ -178,8 +202,10 @@ func LoadConfig() (*Config, error) {
 			SessionDuration: getEnvInt("SESSION_DURATION_HOURS", 24),
 		},
 		Auth: AuthConfig{
-			SignerURL:  os.Getenv("VAULT_SIGNER_URL"),
-			CookieName: getEnv("CLOISTR_AUTH_COOKIE_NAME", defaultAuthCookieName),
+			SignerURL:      os.Getenv("VAULT_SIGNER_URL"),
+			CookieName:     getEnv("CLOISTR_AUTH_COOKIE_NAME", defaultAuthCookieName),
+			InternalURL:    os.Getenv("SIGNER_INTERNAL_URL"),
+			InternalSecret: os.Getenv("SIGNER_INTERNAL_API_SECRET"),
 		},
 		WebAuthn: WebAuthnConfig{
 			RPID:        os.Getenv("WEBAUTHN_RP_ID"),
@@ -197,6 +223,10 @@ func LoadConfig() (*Config, error) {
 	// like every signer session being signed out.
 	if err := (&http.Cookie{Name: cfg.Auth.CookieName}).Valid(); err != nil {
 		return nil, fmt.Errorf("config: CLOISTR_AUTH_COOKIE_NAME=%q is not a valid cookie name", cfg.Auth.CookieName)
+	}
+
+	if err := cfg.Auth.checkInternalAPI(); err != nil {
+		return nil, err
 	}
 
 	if development {

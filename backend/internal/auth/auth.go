@@ -42,6 +42,7 @@ type AuthService struct {
 	webauthn        *webauthn.WebAuthn
 	relayPrefs      *relayprefs.Client
 	challenges      ChallengeStore
+	sessionsEnded   *SessionsEnded // nil = the signer is not asked
 }
 
 type Challenge struct {
@@ -59,6 +60,11 @@ func NewAuthService(db *sql.DB, relayPrefsClient *relayprefs.Client) *AuthServic
 		relayPrefs:      relayPrefsClient,
 		challenges:      newPGChallengeStore(db),
 	}
+}
+
+// UseSessionsEnded makes ValidateSession refuse sessions the signer has ended.
+func (a *AuthService) UseSessionsEnded(s *SessionsEnded) {
+	a.sessionsEnded = s
 }
 
 // GetRecoveryService returns the recovery service for external use
@@ -455,11 +461,12 @@ func (a *AuthService) createSession(user models.User) (*models.AuthResponse, err
 func (a *AuthService) ValidateSession(token string) (*models.User, error) {
 	var user models.User
 	var expiresAt time.Time
+	var signedIn sql.NullTime
 	var nostrPubkey sql.NullString
 	var authMethodType sql.NullString
 
 	query := `
-		SELECT u.id, u.email, u.created_at, u.updated_at, s.expires_at, am.type, am.nostr_pubkey
+		SELECT u.id, u.email, u.created_at, u.updated_at, s.expires_at, s.created_at, am.type, am.nostr_pubkey
 		FROM users u
 		JOIN sessions s ON u.id = s.user_id
 		LEFT JOIN auth_methods am ON u.id = am.user_id
@@ -468,7 +475,7 @@ func (a *AuthService) ValidateSession(token string) (*models.User, error) {
 	`
 
 	err := a.db.QueryRow(query, token).Scan(
-		&user.ID, &user.Email, &user.CreatedAt, &user.UpdatedAt, &expiresAt,
+		&user.ID, &user.Email, &user.CreatedAt, &user.UpdatedAt, &expiresAt, &signedIn,
 		&authMethodType, &nostrPubkey)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -482,6 +489,15 @@ func (a *AuthService) ValidateSession(token string) (*models.User, error) {
 		// Clean up expired session
 		if _, err := a.db.Exec("DELETE FROM sessions WHERE token = $1", token); err != nil {
 			observability.Warn("failed to delete expired session", "error", err)
+		}
+		return nil, ErrInvalidCredentials
+	}
+
+	// Accounts without a pubkey (email sign-in) have no signer account. The row
+	// is deleted so the session stays ended if the signer is later unreachable.
+	if a.sessionsEnded != nil && nostrPubkey.String != "" && a.sessionsEnded.Ended(nostrPubkey.String, signedIn) {
+		if _, err := a.db.Exec("DELETE FROM sessions WHERE token = $1", token); err != nil {
+			observability.Warn("failed to delete ended session", "error", err)
 		}
 		return nil, ErrInvalidCredentials
 	}

@@ -53,13 +53,16 @@ func newE2EServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func newE2EServerWithDB(t *testing.T) (*httptest.Server, *database.DB) {
+func newE2EServerWithDB(t *testing.T, configure ...func(*auth.AuthService)) (*httptest.Server, *database.DB) {
 	t.Helper()
 	db := pgtest.FreshDB(t)
 
 	authService := auth.NewAuthService(db.DB, nil)
 	if err := authService.InitWebAuthn(e2eRPID, e2eOrigin, "Vault E2E"); err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range configure {
+		f(authService)
 	}
 	entryService := vault.NewEntryService(db)
 	folderService := vault.NewFolderService(db)

@@ -279,3 +279,36 @@ func TestInvalidAuthCookieNameRefusesToStart(t *testing.T) {
 		}
 	}
 }
+
+func TestSignerInternalAPISettings(t *testing.T) {
+	const u, s = "http://cloistr-signer-internal:7778", "signer-internal-secret"
+	for _, tc := range []struct{ name, url, secret, wantErr string }{
+		{"both unset", "", "", ""},
+		{"both set", u, s, ""},
+		{"only the URL", u, "", "SIGNER_INTERNAL_API_SECRET is missing"},
+		{"only the secret", "", s, "SIGNER_INTERNAL_URL is missing"},
+		{"not a URL", "cloistr-signer:7778", s, "SIGNER_INTERNAL_URL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			production(t)
+			t.Setenv("SIGNER_INTERNAL_URL", tc.url)
+			t.Setenv("SIGNER_INTERNAL_API_SECRET", tc.secret)
+			cfg, err := LoadConfig()
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("error = %v, want it to contain %q", err, tc.wantErr)
+				}
+				if strings.Contains(err.Error(), s) {
+					t.Fatal("the secret is in the error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Auth.InternalURL != tc.url || cfg.Auth.InternalSecret != tc.secret {
+				t.Fatal("settings not read from the environment")
+			}
+		})
+	}
+}

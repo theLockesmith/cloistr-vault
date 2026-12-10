@@ -3,7 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider as NostrAuthProvider, SignerRecovery } from '@cloistr/ui';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { CryptoProvider } from './contexts/CryptoContext';
-import { VaultProvider } from './contexts/VaultContext';
+import { VaultProvider, useVault } from './contexts/VaultContext';
 import Login from './components/Login';
 import Register from './components/Register';
 import Dashboard from './components/Dashboard';
@@ -83,7 +83,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
 // Public Route component - redirects to dashboard if already authenticated
 function PublicRoute({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, loading, sessionEnded } = useAuth();
 
   if (loading) {
     return (
@@ -94,10 +94,34 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (user) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={sessionEnded?.returnTo ?? '/'} replace />;
   }
 
   return <>{children}</>;
+}
+
+/** The login page, saying why when the server ended the session. */
+function LoginPage() {
+  const { sessionEnded } = useAuth();
+  const { draftHeld } = useVault();
+  return (
+    <Login
+      notice={
+        sessionEnded && (
+          <>
+            <p className="font-medium">You were signed out</p>
+            <p>Sign in again to go back to where you were.</p>
+            {draftHeld && (
+              <p>
+                Your unsaved item is kept, encrypted, in this tab until you sign in and unlock
+                your vault. Closing or reloading the tab loses it.
+              </p>
+            )}
+          </>
+        )
+      }
+    />
+  );
 }
 
 // App Routes component - must be inside AuthProvider
@@ -109,7 +133,7 @@ function AppRoutes() {
         path="/login"
         element={
           <PublicRoute>
-            <Login />
+            <LoginPage />
           </PublicRoute>
         }
       />

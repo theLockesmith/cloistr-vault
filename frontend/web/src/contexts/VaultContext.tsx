@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useRef, ReactNode } from 'react';
 import { useAuth } from './AuthContext';
 import * as vaultCrypto from '../crypto/vault';
 import type { UnlockedVault } from '../crypto/vault';
@@ -42,6 +42,12 @@ export interface VaultData {
   folders: VaultFolder[];
 }
 
+/** An item the user was still typing, not yet saved. */
+export interface EntryDraft {
+  mode: 'add' | 'edit';
+  entry: VaultEntry;
+}
+
 interface VaultContextType {
   isLocked: boolean;
   vaultData: VaultData | null;
@@ -67,6 +73,20 @@ interface VaultContextType {
   deleteFolder: (id: string) => Promise<void>;
   lastActivityTime: number;
   resetActivityTimer: () => void;
+  /**
+   * Tells the vault how to read the open edit form, so unsaved typing survives
+   * the server ending the session. The reader returns null when nothing has
+   * changed. Returns a function that unregisters it.
+   */
+  registerDraft: (read: () => EntryDraft | null) => () => void;
+  /**
+   * True while an encrypted draft waits for the account now signed in, or the
+   * last one that was, to unlock again.
+   */
+  draftHeld: boolean;
+  /** A draft decrypted by the last unlock, for the edit form to reopen. */
+  restoredDraft: EntryDraft | null;
+  clearRestoredDraft: () => void;
 }
 
 const VaultContext = createContext<VaultContextType | undefined>(undefined);
@@ -76,7 +96,9 @@ const AUTO_LOCK_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 const EMPTY_VAULT: VaultData = { entries: [], folders: [] };
 
 export function VaultProvider({ children }: { children: ReactNode }) {
-  const { token, sessionMode } = useAuth();
+  const { token, sessionMode, user, sessionEnded } = useAuth();
+  const signedIn = Boolean(token) || sessionMode === 'signer';
+  const account = user?.nostr_pubkey || user?.pubkey || user?.id || null;
 
   const [isLocked, setIsLocked] = useState(true);
   // The unlocked session: the vault's data encryption key plus its envelope.
@@ -96,6 +118,31 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   // the lock screen can offer passkey unlock before any key material exists.
   const [enrolledPasskeys, setEnrolledPasskeys] = useState<string[]>([]);
   const lockedBlobRef = useRef<string | null>(null);
+  // Counts sign-outs, so an unlock that was under way during one is discarded.
+  const signOutsRef = useRef(0);
+
+  const readDraftRef = useRef<(() => EntryDraft | null) | null>(null);
+  // The draft as a vault envelope: same data key, same password and passkey
+  // wraps, with the draft as its body. Only whoever can open the vault can open
+  // it, even if the vault itself was never saved. Memory only, never storage.
+  const heldDraftRef = useRef<{ account: string | null; blob: string } | null>(null);
+  const [heldFor, setHeldFor] = useState<{ account: string | null } | null>(null);
+  // Encrypting the draft, so an unlock right behind it waits and finds it.
+  const holdingRef = useRef<Promise<void>>(Promise.resolve());
+  // The account signed in now, or the last one that was.
+  const ownerRef = useRef<string | null>(null);
+  // Someone else may sign in on this page: the draft stays for its owner, but
+  // they are not told about it.
+  const draftHeld = heldFor !== null && heldFor.account === (signedIn ? account : ownerRef.current);
+  const [restoredDraft, setRestoredDraft] = useState<EntryDraft | null>(null);
+  const clearRestoredDraft = useCallback(() => setRestoredDraft(null), []);
+
+  const registerDraft = useCallback((read: () => EntryDraft | null) => {
+    readDraftRef.current = read;
+    return () => {
+      if (readDraftRef.current === read) readDraftRef.current = null;
+    };
+  }, []);
 
   // Defined before the effects below because the auto-lock effect lists it as a
   // dependency, and a dependency array is evaluated during render — a `const`
@@ -115,8 +162,76 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       sessionRef.current = null;
     }
     setVaultData(null);
+    setRestoredDraft(null);
     setIsLocked(true);
   }, []);
+
+  /** Encrypts a draft under `session`'s key, then wipes the key. */
+  const holdDraft = async (
+    session: UnlockedVault<VaultData>,
+    draft: EntryDraft,
+    owner: string | null
+  ) => {
+    try {
+      const sealed = await vaultCrypto.saveVault<unknown>(session, draft);
+      heldDraftRef.current = { account: owner, blob: vaultCrypto.serialize(sealed) };
+      setHeldFor({ account: owner });
+    } catch (error) {
+      console.error('Unsaved changes could not be encrypted:', error);
+      toast.error('Your unsaved changes could not be kept');
+    } finally {
+      vaultCrypto.wipe(session);
+    }
+  };
+
+  /** Decrypts a held draft if it belongs to the account now signed in. */
+  const restoreDraft = async (open: (blob: string) => Promise<UnlockedVault<unknown>>) => {
+    const signOuts = signOutsRef.current;
+    await holdingRef.current;
+    const held = heldDraftRef.current;
+    if (!held || held.account !== account) return;
+    try {
+      const opened = await open(held.blob);
+      vaultCrypto.wipe(opened);
+      if (signOuts !== signOutsRef.current) return;
+      heldDraftRef.current = null;
+      setHeldFor(null);
+      setRestoredDraft(opened.data as EntryDraft);
+    } catch (error) {
+      console.error('Held draft could not be decrypted:', error);
+      toast.error('Your unsaved changes could not be opened. Lock the vault and try your master password.');
+    }
+  };
+
+  // Signed out, by the user or the server: nothing decrypted may stay behind.
+  //
+  // A layout effect because the edit form unmounts in this same commit and
+  // unregisters its draft in a passive cleanup, which React runs after this.
+  useLayoutEffect(() => {
+    if (signedIn) {
+      ownerRef.current = account;
+      return;
+    }
+    signOutsRef.current += 1;
+    const session = sessionRef.current;
+    const draft = sessionEnded ? (readDraftRef.current?.() ?? restoredDraft) : null;
+    if (session && draft) {
+      sessionRef.current = null; // holdDraft wipes it once the draft is sealed
+      holdingRef.current = holdDraft(session, draft, ownerRef.current);
+    }
+    lock();
+    setEnrolledPasskeys([]);
+    lockedBlobRef.current = null;
+    vaultVersionRef.current = 0;
+  }, [signedIn, account]);
+
+  // The held draft lives only in this page, so leaving it loses the draft.
+  useEffect(() => {
+    if (!draftHeld) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [draftHeld]);
 
   // Auto-lock after inactivity
   useEffect(() => {
@@ -251,6 +366,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // enrolled unlock factor survives untouched.
       const updated = await vaultCrypto.saveVault(session, data);
       await persist(updated);
+      // Locked or signed out meanwhile: do not bring decrypted data back.
+      if (sessionRef.current?.dek !== session.dek) return;
       sessionRef.current = updated;
       setVaultData(data);
     } finally {
@@ -264,6 +381,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       return false;
     }
 
+    const signOuts = signOutsRef.current;
     setLoading(true);
     try {
       const session = await loadVault(password);
@@ -272,8 +390,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         toast.error('Invalid master password');
         return false;
       }
+      if (signOuts !== signOutsRef.current) {
+        vaultCrypto.wipe(session);
+        return false;
+      }
 
       openSession(session);
+      await restoreDraft((blob) => vaultCrypto.unlockWithPassword<unknown>(blob, password, null));
 
       if (session.migrated) {
         // The vault was still in the v1 format. It has been re-keyed in memory;
@@ -311,6 +434,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       return false;
     }
 
+    const signOuts = signOutsRef.current;
     setLoading(true);
     try {
       // Prefer the blob the lock-screen effect already fetched; fall back to a
@@ -340,7 +464,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       vaultVersionRef.current =
         typeof current.data?.version === 'number' ? current.data.version : vaultVersionRef.current;
 
+      if (signOuts !== signOutsRef.current) {
+        vaultCrypto.wipe(session);
+        return false;
+      }
       openSession(session);
+      await restoreDraft((held) => vaultCrypto.unlockWithPrf<unknown>(held, credentialId, prfOutput));
       toast.success('Vault unlocked with passkey');
       return true;
     } catch (error: any) {
@@ -373,6 +502,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     // and the master password wrap stays exactly as it was.
     const updated = await vaultCrypto.enrollPasskey(session, credentialId, salt, prfOutput, label);
     await persist(updated);
+    if (sessionRef.current?.dek !== session.dek) return;
     sessionRef.current = updated;
     setEnrolledPasskeys(Object.keys(vaultCrypto.passkeyUnlockSalts(vaultCrypto.serialize(updated))));
   };
@@ -385,6 +515,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
     const updated = vaultCrypto.revokePasskey(session, credentialId);
     await persist(updated);
+    if (sessionRef.current?.dek !== session.dek) return;
     sessionRef.current = updated;
     setEnrolledPasskeys(Object.keys(vaultCrypto.passkeyUnlockSalts(vaultCrypto.serialize(updated))));
   };
@@ -533,6 +664,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     deleteFolder,
     lastActivityTime,
     resetActivityTimer,
+    registerDraft,
+    draftHeld,
+    restoredDraft,
+    clearRestoredDraft,
   };
 
   return <VaultContext.Provider value={value}>{children}</VaultContext.Provider>;

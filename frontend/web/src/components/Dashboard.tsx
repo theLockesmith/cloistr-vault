@@ -77,11 +77,24 @@ function StrengthBadge({ password }: { password?: string }) {
 }
 
 export default function Dashboard() {
-  const { vaultData, isLocked, saving, addEntry, updateEntry, deleteEntry, toggleFavorite } = useVault();
+  const { vaultData, isLocked, saving, addEntry, updateEntry, deleteEntry, toggleFavorite, restoredDraft, clearRestoredDraft } = useVault();
   const [selectedEntry, setSelectedEntry] = useState<VaultEntry | null>(null);
   const [showPasswords, setShowPasswords] = useState<Record<string, boolean>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<VaultEntry | null>(null);
+
+  // Reopen the form on typing that was interrupted by the session ending. If
+  // the item being edited is gone by now, offer the draft as a new one.
+  useEffect(() => {
+    if (!restoredDraft || isLocked) return;
+    setEditingEntry(
+      restoredDraft.mode === 'edit'
+        ? (vaultData?.entries.find((e) => e.id === restoredDraft.entry.id) ?? null)
+        : null
+    );
+    setModalOpen(true);
+    toast('Your unsaved changes are back. Save to keep them.');
+  }, [restoredDraft, isLocked]);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
@@ -138,7 +151,7 @@ export default function Dashboard() {
   const handleAddEntry = () => { setEditingEntry(null); setModalOpen(true); };
   const handleEditEntry = (entry: VaultEntry) => { setEditingEntry(entry); setModalOpen(true); };
 
-  const handleSaveEntry = async (entry: VaultEntry) => {
+  const handleSaveEntry = async (entry: VaultEntry): Promise<boolean> => {
     try {
       if (!editingEntry) {
         await addEntry({
@@ -155,8 +168,11 @@ export default function Dashboard() {
         await updateEntry(entry);
         setSelectedEntry(entry);
       }
+      return true;
     } catch (error) {
       console.error('Save error:', error);
+      toast.error('Could not save. Your changes are still here.');
+      return false;
     }
   };
 
@@ -747,11 +763,12 @@ export default function Dashboard() {
       {/* Modals */}
       <VaultEntryModal
         isOpen={modalOpen}
-        onClose={() => { setModalOpen(false); setEditingEntry(null); }}
+        onClose={() => { setModalOpen(false); setEditingEntry(null); clearRestoredDraft(); }}
         onSave={handleSaveEntry}
         onDelete={handleDeleteEntry}
         entry={editingEntry}
         mode={editingEntry ? 'edit' : 'add'}
+        draft={restoredDraft?.entry}
       />
 
       <SecurityAudit

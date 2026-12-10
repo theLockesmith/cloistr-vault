@@ -26,10 +26,13 @@ export interface VaultEntry {
 interface VaultEntryModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (entry: VaultEntry) => void;
+  /** Resolves true once saved. On false the form stays open with its contents. */
+  onSave: (entry: VaultEntry) => Promise<boolean>;
   onDelete?: (id: string) => void;
   entry?: VaultEntry | null;
   mode: 'add' | 'edit';
+  /** Unsaved contents to start from instead of `entry`. */
+  draft?: VaultEntry | null;
 }
 
 const typeConfig: Record<EntryType, { icon: typeof Globe; fields: string[]; fieldLabels: Record<string, string> }> = {
@@ -159,9 +162,10 @@ export default function VaultEntryModal({
   onDelete,
   entry,
   mode,
+  draft,
 }: VaultEntryModalProps) {
   const { generatePassword } = useCrypto();
-  const { vaultData } = useVault();
+  const { vaultData, registerDraft } = useVault();
 
   const [type, setType] = useState<EntryType>('login');
   const [name, setName] = useState('');
@@ -175,23 +179,25 @@ export default function VaultEntryModal({
   const [showGenerator, setShowGenerator] = useState(false);
   const [generatorTargetField, setGeneratorTargetField] = useState<string>('password');
   const [activeSection, setActiveSection] = useState<'main' | 'custom' | 'attachments'>('main');
+  const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const folders = vaultData?.folders ?? [];
 
   useEffect(() => {
-    if (entry && mode === 'edit') {
-      setType(entry.type);
-      setName(entry.name);
-      setFields(entry.fields || {});
-      setNotes(entry.notes || '');
-      setFolderId(entry.folder_id ?? '');
-      setCustomFields(entry.custom_fields ?? []);
-      setAttachments(entry.attachments ?? []);
+    const start = draft ?? (mode === 'edit' ? entry : null);
+    if (start) {
+      setType(start.type);
+      setName(start.name);
+      setFields(start.fields || {});
+      setNotes(start.notes || '');
+      setFolderId(start.folder_id ?? '');
+      setCustomFields(start.custom_fields ?? []);
+      setAttachments(start.attachments ?? []);
     } else {
       resetForm();
     }
-  }, [entry, mode, isOpen]);
+  }, [entry, mode, isOpen, draft]);
 
   const resetForm = () => {
     setType('login');
@@ -206,10 +212,9 @@ export default function VaultEntryModal({
     setActiveSection('main');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const currentEntry = (): VaultEntry => {
     const now = new Date().toISOString();
-    const savedEntry: VaultEntry = {
+    return {
       id: entry?.id || crypto.randomUUID(),
       type,
       name,
@@ -222,7 +227,39 @@ export default function VaultEntryModal({
       custom_fields: customFields.filter((f) => f.label.trim()),
       attachments: attachments.length > 0 ? attachments : undefined,
     };
-    onSave(savedEntry);
+  };
+
+  /** Whether the form holds anything that closing it would lose. */
+  const hasChanges = () => {
+    if (draft) return true;
+    const base = mode === 'edit' ? entry : null;
+    const contents = (e?: Partial<VaultEntry> | null) =>
+      JSON.stringify([
+        e?.name ?? '', e?.fields ?? {}, e?.notes ?? '', e?.folder_id ?? '',
+        e?.custom_fields ?? [], e?.attachments ?? [],
+      ]);
+    return (
+      contents(base) !==
+      contents({ name, fields, notes, folder_id: folderId, custom_fields: customFields, attachments })
+    );
+  };
+
+  // Re-registered every render so the reader always sees the latest typing.
+  useEffect(() => {
+    if (!isOpen) return;
+    return registerDraft(() =>
+      // currentEntry drops custom fields that have no label yet; a draft keeps them.
+      hasChanges() ? { mode, entry: { ...currentEntry(), custom_fields: customFields } } : null
+    );
+  });
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    const saved = await onSave(currentEntry());
+    setSubmitting(false);
+    if (!saved) return;
     resetForm();
     onClose();
   };
@@ -638,7 +675,7 @@ export default function VaultEntryModal({
                 <button type="button" onClick={() => { resetForm(); onClose(); }} className="btn-outline" style={{ minHeight: '44px' }}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary" style={{ minHeight: '44px' }}>
+                <button type="submit" className="btn-primary" disabled={submitting} style={{ minHeight: '44px' }}>
                   {mode === 'add' ? 'Add Item' : 'Save Changes'}
                 </button>
               </div>

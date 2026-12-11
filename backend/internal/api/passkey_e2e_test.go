@@ -47,6 +47,9 @@ const (
 
 var b64 = base64.RawURLEncoding
 
+// urlB64 is the padded form credential IDs take in URLs.
+func urlB64(b []byte) string { return base64.URLEncoding.EncodeToString(b) }
+
 func newE2EServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv, _ := newE2EServerWithDB(t)
@@ -58,6 +61,7 @@ func newE2EServerWithDB(t *testing.T) (*httptest.Server, *database.DB) {
 	db := pgtest.FreshDB(t)
 
 	authService := auth.NewAuthService(db.DB, nil)
+	authService.SetOrigin(e2eOrigin)
 	if err := authService.InitWebAuthn(e2eRPID, e2eOrigin, "Vault E2E"); err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +223,12 @@ func mustJSON(t *testing.T, v interface{}) []byte {
 // (if non-nil) and returns the raw reply.
 func call(t *testing.T, srv *httptest.Server, method, path, token string, body []byte, wantStatus int, out interface{}) string {
 	t.Helper()
+	return callProof(t, srv, method, path, token, "", body, wantStatus, out)
+}
+
+// callProof is call with a reauth proof attached.
+func callProof(t *testing.T, srv *httptest.Server, method, path, token, proof string, body []byte, wantStatus int, out interface{}) string {
+	t.Helper()
 	req, err := http.NewRequest(method, srv.URL+path, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -228,6 +238,9 @@ func call(t *testing.T, srv *httptest.Server, method, path, token string, body [
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if proof != "" {
+		req.Header.Set("X-Reauth-Proof", proof)
 	}
 	resp, err := srv.Client().Do(req)
 	if err != nil {
@@ -283,12 +296,13 @@ func TestPasskeyE2E_RegisterThenLogin(t *testing.T) {
 	// 2. Register a passkey on it.
 	authn := newAuthenticator(t)
 	var creation publicKeyOptions
-	call(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", reg.Token, nil, http.StatusOK, &creation)
+	proof := proveEmail(t, srv, reg.Token, "add_passkey")
+	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", reg.Token, proof, nil, http.StatusOK, &creation)
 	userHandle, err := b64.DecodeString(creation.PublicKey.User.ID)
 	if err != nil || len(userHandle) == 0 {
 		t.Fatalf("user handle %q: %v", creation.PublicKey.User.ID, err)
 	}
-	call(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", reg.Token,
+	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", reg.Token, proof,
 		authn.attestation(t, creation.PublicKey.Challenge), http.StatusCreated, nil)
 
 	var list struct {

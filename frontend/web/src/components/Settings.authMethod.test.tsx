@@ -24,6 +24,7 @@ vi.mock('../contexts/AuthContext', () => ({
   }),
 }));
 
+vi.mock('../contexts/ReauthContext', () => ({ useConfirmIdentity: () => vi.fn() }));
 vi.mock('../contexts/VaultContext', () => ({
   useVault: () => ({
     isLocked: true,

@@ -80,7 +80,7 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 	router.Use(observability.MetricsMiddleware())
 	router.Use(ErrorHandlingMiddleware())
 	router.Use(CORSMiddleware())
-	router.Use(SecurityHeadersMiddleware(client.SignerURL))
+	router.Use(SecurityHeadersMiddleware(client.SignerURL, client.RelayURL))
 	// After CORS, so preflights (answered there) are not counted.
 	if rateLimit != nil {
 		router.Use(rateLimit)
@@ -147,11 +147,16 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 	// Protected routes (require authentication)
 	protected := router.Group("/api/v1")
 	protected.Use(AuthMiddleware(authService, signer))
+	// Every route that changes how the account is signed in to or recovered
+	// takes one of these: a session alone must not be enough.
+	checkProof := func(action string) gin.HandlerFunc { return requireReauth(authService.CheckReauthProof, action) }
+	spendProof := func(action string) gin.HandlerFunc { return requireReauth(authService.SpendReauthProof, action) }
 	{
 		// Authentication routes that require being logged in
 		auth := protected.Group("/auth")
 		{
 			auth.POST("/logout", handlers.Logout)
+			registerReauthRoutes(auth, handlers)
 		}
 		
 		// User routes
@@ -282,16 +287,19 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 		recovery := protected.Group("/recovery")
 		{
 			recovery.GET("/status", handlers.GetRecoveryStatus)
-			recovery.POST("/regenerate", handlers.RegenerateRecoveryCodes)
+			recovery.POST("/regenerate", spendProof(actionRegenerateRecovery), handlers.RegenerateRecoveryCodes)
 		}
+
+		protected.GET("/account/deletion-impact", handlers.AccountDeletionImpact)
+		protected.DELETE("/account", checkProof(actionDeleteAccount), handlers.DeleteAccount)
 
 		// WebAuthn routes (authenticated - for credential management)
 		webauthn := protected.Group("/user/webauthn")
 		{
-			webauthn.POST("/register/begin", handlers.WebAuthnBeginRegistration)
-			webauthn.POST("/register/finish", ContentTypeMiddleware(), handlers.WebAuthnFinishRegistration)
+			webauthn.POST("/register/begin", checkProof(actionAddPasskey), handlers.WebAuthnBeginRegistration)
+			webauthn.POST("/register/finish", ContentTypeMiddleware(), spendProof(actionAddPasskey), handlers.WebAuthnFinishRegistration)
 			webauthn.GET("/credentials", handlers.ListWebAuthnCredentials)
-			webauthn.DELETE("/credentials/:id", handlers.DeleteWebAuthnCredential)
+			webauthn.DELETE("/credentials/:id", spendProof(actionRemovePasskey), handlers.DeleteWebAuthnCredential)
 			webauthn.PUT("/credentials/:id", ContentTypeMiddleware(), handlers.UpdateWebAuthnCredential)
 		}
 	}
@@ -371,10 +379,13 @@ func SetupTestRouter(authService *auth.AuthService, vaultService VaultService, f
 	// Protected routes
 	protected := router.Group("/api/v1")
 	protected.Use(AuthMiddleware(authService, config.AuthConfig{} /* signer disabled in tests */))
+	checkProof := func(action string) gin.HandlerFunc { return requireReauth(authService.CheckReauthProof, action) }
+	spendProof := func(action string) gin.HandlerFunc { return requireReauth(authService.SpendReauthProof, action) }
 	{
 		auth := protected.Group("/auth")
 		{
 			auth.POST("/logout", handlers.Logout)
+			registerReauthRoutes(auth, handlers)
 		}
 
 		user := protected.Group("/user")
@@ -489,18 +500,28 @@ func SetupTestRouter(authService *auth.AuthService, vaultService VaultService, f
 		recovery := protected.Group("/recovery")
 		{
 			recovery.GET("/status", handlers.GetRecoveryStatus)
-			recovery.POST("/regenerate", handlers.RegenerateRecoveryCodes)
+			recovery.POST("/regenerate", spendProof(actionRegenerateRecovery), handlers.RegenerateRecoveryCodes)
 		}
+
+		protected.GET("/account/deletion-impact", handlers.AccountDeletionImpact)
+		protected.DELETE("/account", checkProof(actionDeleteAccount), handlers.DeleteAccount)
 
 		webauthn := protected.Group("/user/webauthn")
 		{
-			webauthn.POST("/register/begin", handlers.WebAuthnBeginRegistration)
-			webauthn.POST("/register/finish", handlers.WebAuthnFinishRegistration)
+			webauthn.POST("/register/begin", checkProof(actionAddPasskey), handlers.WebAuthnBeginRegistration)
+			webauthn.POST("/register/finish", spendProof(actionAddPasskey), handlers.WebAuthnFinishRegistration)
 			webauthn.GET("/credentials", handlers.ListWebAuthnCredentials)
-			webauthn.DELETE("/credentials/:id", handlers.DeleteWebAuthnCredential)
+			webauthn.DELETE("/credentials/:id", spendProof(actionRemovePasskey), handlers.DeleteWebAuthnCredential)
 			webauthn.PUT("/credentials/:id", handlers.UpdateWebAuthnCredential)
 		}
 	}
 
 	return router
+}
+// registerReauthRoutes sits under /auth/ so guesses share sign-in's rate limit.
+func registerReauthRoutes(auth *gin.RouterGroup, h *Handlers) {
+	auth.GET("/reauth/methods", h.ReauthMethods)
+	auth.POST("/reauth/nostr/challenge", h.ReauthNostrChallenge)
+	auth.POST("/reauth/passkey/begin", h.ReauthPasskeyBegin)
+	auth.POST("/reauth", ContentTypeMiddleware(), h.Reauth)
 }

@@ -54,9 +54,8 @@ export class VaultClient {
     return this.session;
   }
 
-  async login(): Promise<VaultUser> {
-    const pubkey = await this.signer.getPublicKey();
-
+  /** Gets a login challenge for pubkey and signs it. */
+  private async signChallenge(pubkey: string): Promise<string> {
     const challengeResp = await this.api('/api/v1/auth/nostr/challenge', {
       method: 'POST',
       body: JSON.stringify({ public_key: pubkey }),
@@ -69,22 +68,29 @@ export class VaultClient {
     const signedEvent = await this.signer.signEvent({
       pubkey,
       kind: 22242,
-      tags: [['challenge', challenge]],
+      // Names the site this is for; the server refuses any other.
+      tags: [['challenge', challenge], ['cloistr-vault-origin', new URL(this.baseUrl).origin]],
       content: '',
       created_at: Math.floor(Date.now() / 1000),
     });
+    return JSON.stringify(signedEvent);
+  }
+
+  async login(): Promise<VaultUser> {
+    const pubkey = await this.signer.getPublicKey();
+    const signedEvent = await this.signChallenge(pubkey);
 
     const loginResp = await this.api('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({
         method: 'nostr',
         nostr_pubkey: pubkey,
-        signed_event: JSON.stringify(signedEvent),
+        signed_event: signedEvent,
       }),
     });
     if (!loginResp.ok) {
-      const err = await loginResp.json() as { error?: string };
-      throw new Error(`Login failed: ${err.error ?? loginResp.status}`);
+      const err = await loginResp.json() as { message?: string; error?: string };
+      throw new Error(`Login failed: ${err.message ?? err.error ?? loginResp.status}`);
     }
     const { token, user } = await loginResp.json() as { token: string; user: VaultUser };
     this.token = token;
@@ -102,11 +108,12 @@ export class VaultClient {
         method: 'nostr',
         nostr_pubkey: pubkey,
         vault_data: blob,
+        signed_event: await this.signChallenge(pubkey),
       }),
     });
     if (!resp.ok) {
-      const err = await resp.json() as { error?: string };
-      throw new Error(`Registration failed: ${err.error ?? resp.status}`);
+      const err = await resp.json() as { message?: string; error?: string };
+      throw new Error(`Registration failed: ${err.message ?? err.error ?? resp.status}`);
     }
     return this.login();
   }

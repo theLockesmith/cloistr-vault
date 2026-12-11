@@ -8,6 +8,7 @@ import React from 'react';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import axios from 'axios';
+import toast from 'react-hot-toast';
 import { AuthProvider, useAuth } from './AuthContext';
 
 vi.mock('react-hot-toast', () => {
@@ -62,7 +63,10 @@ describe('Nostr extension sign-in', () => {
     expect(post.mock.calls[0]).toEqual(['/auth/nostr/challenge', { public_key: PUBKEY }]);
     const unsigned = signEvent.mock.calls[0][0];
     expect(unsigned.kind).toBe(22242);
-    expect(unsigned.tags).toContainEqual(['challenge', 'the-challenge']);
+    expect(unsigned.tags).toEqual([
+      ['challenge', 'the-challenge'],
+      ['cloistr-vault-origin', window.location.origin],
+    ]);
     expect(Math.abs(unsigned.created_at - Date.now() / 1000)).toBeLessThan(60);
 
     const [url, body] = post.mock.calls[1] as [string, any];
@@ -71,6 +75,22 @@ describe('Nostr extension sign-in', () => {
     expect(body.nostr_pubkey).toBe(PUBKEY);
     expect(JSON.parse(body.signed_event)).toMatchObject({ kind: 22242, sig: 'sig', pubkey: PUBKEY });
     expect(result.current.token).toBe('t');
+  });
+
+  it("shows the server's reason when the page is out of date", async () => {
+    (window as any).nostr = { getPublicKey: async () => PUBKEY, signEvent: async (e: any) => e };
+    const result = await renderAuth();
+    const message = 'This page is out of date. Reload it and try again.';
+    vi.spyOn(axios, 'post').mockImplementation((url: string) =>
+      url === '/auth/nostr/challenge'
+        ? (Promise.resolve({ data: { challenge: 'c' } }) as any)
+        : Promise.reject({ response: { status: 400, data: { code: 'CLIENT_OUTDATED', message } } })
+    );
+
+    await act(async () => {
+      await expect(result.current.loginWithNostr()).rejects.toBeTruthy();
+    });
+    expect(toast.error).toHaveBeenCalledWith(message);
   });
 
   it('says so, and calls nothing, when no extension is installed', async () => {

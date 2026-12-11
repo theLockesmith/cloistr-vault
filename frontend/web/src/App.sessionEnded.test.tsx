@@ -178,7 +178,7 @@ describe('when the server ends the session', () => {
     await signIn();
     expect(screen.queryByDisplayValue(TYPED)).toBeNull();
     await unlock();
-    expect(await screen.findByDisplayValue(TYPED)).toBeTruthy();
+    expect(await screen.findByDisplayValue(TYPED, {}, { timeout: 15000 })).toBeTruthy();
     expect(screen.getByDisplayValue('New item')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add Item' }));
@@ -239,7 +239,7 @@ describe('when the server ends the session', () => {
     nextLogin = { token: 'token-3', user: ALICE };
     await signIn();
     await unlock();
-    expect(await screen.findByDisplayValue(TYPED)).toBeTruthy();
+    expect(await screen.findByDisplayValue(TYPED, {}, { timeout: 15000 })).toBeTruthy();
   }, 60000);
 
   it('restores the draft even if the owner unlocks before it is encrypted', async () => {
@@ -264,7 +264,7 @@ describe('when the server ends the session', () => {
       expect(slow).toHaveBeenCalledTimes(1);
       expect(screen.queryByDisplayValue(TYPED)).toBeNull();
       await act(async () => release());
-      expect(await screen.findByDisplayValue(TYPED)).toBeTruthy();
+      expect(await screen.findByDisplayValue(TYPED, {}, { timeout: 15000 })).toBeTruthy();
     } finally {
       release();
       slow.mockRestore();

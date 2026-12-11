@@ -5,7 +5,6 @@ import (
 	stderrors "errors"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"git.aegis-hq.xyz/coldforge/cloistr-common/errors"
@@ -67,21 +66,6 @@ func LoggingMiddleware() gin.HandlerFunc {
 	return gin.Logger()
 }
 
-// signerSessionCache caches signer token → pubkey resolutions for ~2 min to
-// avoid round-tripping the signer on every request in the hot path.
-// It is process-scoped and lives as long as the middleware closure.
-type signerSessionCache struct {
-	mu      sync.RWMutex
-	entries map[string]signerCacheEntry
-}
-
-type signerCacheEntry struct {
-	pubkey  string
-	expires time.Time
-}
-
-var globalSignerCache = &signerSessionCache{entries: make(map[string]signerCacheEntry)}
-
 // resolveSignerPubkey validates a Cloistr signer session and returns the
 // associated pubkey, or "" if absent / unreachable. It forwards the caller's
 // session cookie (or Authorization Bearer) to the signer's /api/v1/users/me.
@@ -90,24 +74,18 @@ func resolveSignerPubkey(c *gin.Context, signer config.AuthConfig) string {
 		return ""
 	}
 
-	var cacheKey, cookieVal, bearer string
+	var cookieVal, bearer string
 	if cookie, err := c.Cookie(signer.CookieName); err == nil && cookie != "" {
 		cookieVal = cookie
-		cacheKey = "c:" + cookie
 	} else if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		bearer = strings.TrimPrefix(h, "Bearer ")
-		cacheKey = "b:" + bearer
 	} else {
 		return ""
 	}
 
-	// Cache hit?
-	globalSignerCache.mu.RLock()
-	if e, ok := globalSignerCache.entries[cacheKey]; ok && time.Now().Before(e.expires) {
-		globalSignerCache.mu.RUnlock()
-		return e.pubkey
-	}
-	globalSignerCache.mu.RUnlock()
+	// Ask the signer every time: an answer kept here would outlive a sign-out
+	// there, and nothing tells this process (or the other replica) when that
+	// happens.
 
 	client := &http.Client{Timeout: 5 * time.Second}
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, signer.SignerURL+"/api/v1/users/me", nil)
@@ -137,10 +115,6 @@ func resolveSignerPubkey(c *gin.Context, signer config.AuthConfig) string {
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body.Pubkey == "" {
 		return ""
 	}
-
-	globalSignerCache.mu.Lock()
-	globalSignerCache.entries[cacheKey] = signerCacheEntry{pubkey: body.Pubkey, expires: time.Now().Add(2 * time.Minute)}
-	globalSignerCache.mu.Unlock()
 
 	return body.Pubkey
 }

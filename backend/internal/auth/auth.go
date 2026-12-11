@@ -34,6 +34,11 @@ var (
 	ErrChallengeExpired  = errors.New("challenge expired")
 	ErrInvalidChallenge  = errors.New("invalid challenge")
 	ErrLightningDisabled = errors.New("lightning login is disabled")
+	// ErrKeyProofRequired: a Nostr registration without a valid signed challenge.
+	ErrKeyProofRequired = errors.New("registration needs a challenge signed by this key")
+	// ErrClientOutdated: the signed event does not say which site it is for, as
+	// pages loaded before that was required do not.
+	ErrClientOutdated = errors.New("signed event does not name a site")
 )
 
 type AuthService struct {
@@ -42,6 +47,7 @@ type AuthService struct {
 	webauthn        *webauthn.WebAuthn
 	relayPrefs      *relayprefs.Client
 	challenges      ChallengeStore
+	origin          string // see SetOrigin
 }
 
 type Challenge struct {
@@ -59,6 +65,12 @@ func NewAuthService(db *sql.DB, relayPrefsClient *relayprefs.Client) *AuthServic
 		relayPrefs:      relayPrefsClient,
 		challenges:      newPGChallengeStore(db),
 	}
+}
+
+// SetOrigin sets the site address (scheme://host[:port]) that signed Nostr
+// events must name. Until it is set, every one of them is refused.
+func (a *AuthService) SetOrigin(origin string) {
+	a.origin = origin
 }
 
 // GetRecoveryService returns the recovery service for external use
@@ -207,6 +219,17 @@ func (a *AuthService) registerNostrUser(req *models.RegisterRequest) (*models.Re
 		return nil, fmt.Errorf("invalid nostr public key: %w", err)
 	}
 
+	// A public key is public: the account goes only to whoever can sign with it.
+	if req.SignedEvent == nil {
+		return nil, ErrKeyProofRequired
+	}
+	if err := a.verifyNostrChallengeEvent(*req.NostrPubkey, *req.SignedEvent, purposeLogin, uuid.Nil); err != nil {
+		if isNostrRefusal(err) {
+			return nil, ErrKeyProofRequired
+		}
+		return nil, err
+	}
+
 	// Check if user already exists
 	var exists bool
 	err = a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM users u JOIN auth_methods am ON u.id = am.user_id WHERE am.nostr_pubkey = $1 AND am.type = 'nostr')", *req.NostrPubkey).Scan(&exists)
@@ -325,6 +348,15 @@ func burnVerify(input string) {
 }
 
 // loginEmailUser signs in an email account.
+func (a *AuthService) loginEmailUser(req *models.LoginRequest) (*models.AuthResponse, error) {
+	user, err := a.verifyEmailUser(req)
+	if err != nil {
+		return nil, err
+	}
+	return a.createSession(*user)
+}
+
+// verifyEmailUser checks an email account's sign-in secret.
 //
 // Unknown email, wrong key and wrong password all return ErrInvalidCredentials
 // after the same scrypt work. A v2 account takes only the auth key. A v1
@@ -333,7 +365,7 @@ func burnVerify(input string) {
 // from then on. A v1 account sent only the auth key gets
 // ErrAuthUpgradeRequired, which does reveal that a not-yet-upgraded account
 // exists; that set only shrinks.
-func (a *AuthService) loginEmailUser(req *models.LoginRequest) (*models.AuthResponse, error) {
+func (a *AuthService) verifyEmailUser(req *models.LoginRequest) (*models.User, error) {
 	if req.Email == nil || (req.AuthKey == nil && req.Password == nil) {
 		return nil, errors.New("email and auth_key are required")
 	}
@@ -388,7 +420,7 @@ func (a *AuthService) loginEmailUser(req *models.LoginRequest) (*models.AuthResp
 		if !crypto.VerifyPassword(authKey, authMethod.Salt, authMethod.PasswordHash) {
 			return nil, ErrInvalidCredentials
 		}
-		return a.createSession(user)
+		return &user, nil
 	}
 
 	if req.Password == nil {
@@ -406,7 +438,7 @@ func (a *AuthService) loginEmailUser(req *models.LoginRequest) (*models.AuthResp
 		}
 		observability.Info("email account upgraded to auth key", "user_id", user.ID.String())
 	}
-	return a.createSession(user)
+	return &user, nil
 }
 
 // upgradeToAuthKey replaces a v1 password verifier with an auth-key verifier.

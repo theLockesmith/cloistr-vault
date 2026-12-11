@@ -211,7 +211,12 @@ paths:
     post:
       tags: [Authentication]
       summary: Generate Nostr challenge
-      description: Generate a challenge for Nostr authentication
+      description: |
+        Generate a challenge for Nostr authentication. Sign it in a kind 22242
+        event whose tags are `["challenge", <challenge>]` and
+        `["cloistr-vault-origin", <this site's origin>]`, for example
+        `https://vault.cloistr.xyz`. An event that names another site, names one
+        twice, or carries a `relay` tag is refused.
       requestBody:
         required: true
         content:

@@ -91,7 +91,7 @@ describe('Settings actions leave the app-wide loading flag alone', () => {
 
     let call!: Promise<unknown>;
     act(() => {
-      call = result.current.registerWebAuthnCredential('key').catch(() => undefined);
+      call = result.current.registerWebAuthnCredential('key', 'proof').catch(() => undefined);
     });
     expect(result.current.loading).toBe(false);
 

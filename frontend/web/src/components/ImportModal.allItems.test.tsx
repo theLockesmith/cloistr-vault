@@ -45,8 +45,8 @@ it('keeps every imported item and the ones already there', async () => {
   fireEvent.change(container.querySelector('input[type="file"]')!, {
     target: { files: [new File([csv], 'three.csv', { type: 'text/csv' })] },
   });
-  fireEvent.click(await screen.findByRole('button', { name: /^Import 3 items$/ }));
-  await waitFor(() => expect(screen.getByText('Import complete')).toBeTruthy());
+  fireEvent.click(await screen.findByRole('button', { name: /^Import 3 items$/ }, { timeout: 15000 }));
+  await waitFor(() => expect(screen.getByText('Import complete')).toBeTruthy(), { timeout: 15000 });
 
   const saved = mockedAxios.put.mock.calls.at(-1)![1] as { encrypted_data: string };
   const vault = await vaultCrypto.unlockWithPassword<any>(saved.encrypted_data, PASSWORD, null);

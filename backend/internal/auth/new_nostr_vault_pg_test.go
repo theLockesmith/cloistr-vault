@@ -18,6 +18,7 @@ func TestNewNostrAccountStartsWithNoVaultData(t *testing.T) {
 	captureLogs(t) // provisioning logs, and tests start with no logger
 	db := pgtest.FreshDB(t)
 	a := NewAuthService(db.DB, nil)
+	a.SetOrigin(testOrigin) // sign-in events must name the site (!184)
 	newKey := func() (*btcec.PrivateKey, string) {
 		k, err := btcec.NewPrivateKey()
 		if err != nil {

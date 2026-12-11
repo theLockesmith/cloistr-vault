@@ -261,6 +261,9 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 			teams.GET("/:id", sharingHandlers.GetTeam)
 			teams.GET("/:id/members", sharingHandlers.GetTeamMembers)
 			teams.POST("/:id/invite", ContentTypeMiddleware(), sharingHandlers.InviteToTeam)
+			teams.GET("/:id/pending", sharingHandlers.ListPendingMembers)
+			teams.POST("/:id/pending/:memberId/approve", sharingHandlers.ApprovePendingMember)
+			teams.POST("/:id/pending/:memberId/reject", sharingHandlers.RejectPendingMember)
 		}
 
 		// Team invitation routes
@@ -471,6 +474,9 @@ func SetupTestRouter(authService *auth.AuthService, vaultService VaultService, f
 			teams.GET("/:id", sharingHandlers.GetTeam)
 			teams.GET("/:id/members", sharingHandlers.GetTeamMembers)
 			teams.POST("/:id/invite", sharingHandlers.InviteToTeam)
+			teams.GET("/:id/pending", sharingHandlers.ListPendingMembers)
+			teams.POST("/:id/pending/:memberId/approve", sharingHandlers.ApprovePendingMember)
+			teams.POST("/:id/pending/:memberId/reject", sharingHandlers.RejectPendingMember)
 		}
 
 		invitations := protected.Group("/invitations")

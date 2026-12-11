@@ -404,6 +404,7 @@ type TeamMember struct {
 	TeamID   uuid.UUID `json:"team_id" db:"team_id"`
 	UserID   uuid.UUID `json:"user_id" db:"user_id"`
 	Role     string    `json:"role" db:"role"` // owner, admin, member, viewer
+	Status   string    `json:"status" db:"status"` // active, pending
 	JoinedAt time.Time `json:"joined_at" db:"joined_at"`
 	Username string    `json:"username,omitempty" db:"-"` // Populated from join
 	Email    string    `json:"email,omitempty" db:"-"`

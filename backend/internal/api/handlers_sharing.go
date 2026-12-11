@@ -177,7 +177,7 @@ func (h *SharingHandlers) AcceptTeamInvitation(c *gin.Context) {
 		return
 	}
 
-	err = h.sharingService.AcceptTeamInvitation(invitationID, userID)
+	status, err := h.sharingService.AcceptTeamInvitation(invitationID, userID)
 	if stderrors.Is(err, vault.ErrNotInvitee) {
 		errors.Forbidden(errors.CodeAccessDenied, err.Error()).Abort(c)
 		return
@@ -199,7 +199,70 @@ func (h *SharingHandlers) AcceptTeamInvitation(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "Invitation accepted"})
+	if status == vault.MemberPending {
+		c.JSON(http.StatusOK, gin.H{
+			"message": "Invitation accepted. A team admin has to approve you before you can see the team.",
+			"status":  status,
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Invitation accepted", "status": status})
+}
+
+// ListPendingMembers lists the team's memberships waiting for approval that
+// the caller may decide, with each account's sign-in methods.
+func (h *SharingHandlers) ListPendingMembers(c *gin.Context) {
+	userID, err := getUserIDFromContext(c)
+	if err != nil {
+		errors.Unauthorized(errors.CodeAuthRequired, "User ID not found").Abort(c)
+		return
+	}
+	teamID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		errors.BadRequest(errors.CodeInvalidInput, "Invalid team ID").Abort(c)
+		return
+	}
+	pending, err := h.sharingService.ListPendingMembers(teamID, userID)
+	if stderrors.Is(err, vault.ErrNotTeamManager) {
+		errors.NotFound(errors.CodeAccessDenied, "Team not found or access denied").Abort(c)
+		return
+	}
+	if err != nil {
+		errors.InternalError(errors.CodeInternalError, "Failed to list pending members").Abort(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"pending": pending})
+}
+
+// ApprovePendingMember makes a pending membership active.
+func (h *SharingHandlers) ApprovePendingMember(c *gin.Context) { h.decidePending(c, true) }
+
+// RejectPendingMember removes a pending membership.
+func (h *SharingHandlers) RejectPendingMember(c *gin.Context) { h.decidePending(c, false) }
+
+func (h *SharingHandlers) decidePending(c *gin.Context, approve bool) {
+	userID, err := getUserIDFromContext(c)
+	if err != nil {
+		errors.Unauthorized(errors.CodeAuthRequired, "User ID not found").Abort(c)
+		return
+	}
+	teamID, err1 := uuid.Parse(c.Param("id"))
+	memberID, err2 := uuid.Parse(c.Param("memberId"))
+	if err1 != nil || err2 != nil {
+		errors.BadRequest(errors.CodeInvalidInput, "Invalid ID").Abort(c)
+		return
+	}
+	err = h.sharingService.DecidePendingMember(teamID, memberID, userID, approve)
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, gin.H{"approved": approve})
+	case stderrors.Is(err, vault.ErrNotTeamManager):
+		errors.Forbidden(errors.CodeAccessDenied, err.Error()).Abort(c)
+	case stderrors.Is(err, vault.ErrNoPendingMember):
+		errors.NotFound(errors.CodeResourceNotFound, err.Error()).Abort(c)
+	default:
+		errors.InternalError(errors.CodeInternalError, "Failed to update membership").Abort(c)
+	}
 }
 
 // --- Folder Sharing Handlers ---

@@ -289,6 +289,8 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 			recovery.POST("/regenerate", spendProof, handlers.RegenerateRecoveryCodes)
 		}
 
+		protected.DELETE("/account", spendProof, handlers.DeleteAccount)
+
 		// WebAuthn routes (authenticated - for credential management)
 		webauthn := protected.Group("/user/webauthn")
 		{
@@ -497,6 +499,8 @@ func SetupTestRouter(authService *auth.AuthService, vaultService VaultService, f
 			recovery.GET("/status", handlers.GetRecoveryStatus)
 			recovery.POST("/regenerate", spendProof, handlers.RegenerateRecoveryCodes)
 		}
+
+		protected.DELETE("/account", spendProof, handlers.DeleteAccount)
 
 		webauthn := protected.Group("/user/webauthn")
 		{

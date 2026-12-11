@@ -10,6 +10,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/coldforge/vault/internal/auth"
+	"github.com/coldforge/vault/internal/config"
 	"github.com/gin-gonic/gin"
 )
 
@@ -57,7 +58,7 @@ func TestAuthMiddlewareOnlyEndsSessionsThatAreGone(t *testing.T) {
 			}
 
 			router := gin.New()
-			router.Use(AuthMiddleware(auth.NewAuthService(db, nil), signer.URL))
+			router.Use(AuthMiddleware(auth.NewAuthService(db, nil), config.AuthConfig{SignerURL: signer.URL, CookieName: "auth_token"}))
 			router.GET("/vault", func(c *gin.Context) { c.Status(http.StatusOK) })
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)

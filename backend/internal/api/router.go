@@ -68,7 +68,7 @@ func newEngine() *gin.Engine {
 	return router
 }
 
-func SetupRouter(authService *auth.AuthService, vaultService VaultService, folderService *vault.FolderService, entryService *vault.EntryService, secretService *vault.SecretService, passwordService *vault.PasswordService, tagService *vault.TagService, searchService *vault.SearchService, securityService *security.SecurityService, attachmentService *vault.AttachmentService, sharingService *vault.SharingService, webDir string, signerURL string, client config.ClientConfig, rateLimit gin.HandlerFunc) *gin.Engine {
+func SetupRouter(authService *auth.AuthService, vaultService VaultService, folderService *vault.FolderService, entryService *vault.EntryService, secretService *vault.SecretService, passwordService *vault.PasswordService, tagService *vault.TagService, searchService *vault.SearchService, securityService *security.SecurityService, attachmentService *vault.AttachmentService, sharingService *vault.SharingService, webDir string, signer config.AuthConfig, client config.ClientConfig, rateLimit gin.HandlerFunc) *gin.Engine {
 	// Set Gin mode
 	gin.SetMode(gin.ReleaseMode) // Change to gin.DebugMode for development
 
@@ -146,7 +146,7 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 	
 	// Protected routes (require authentication)
 	protected := router.Group("/api/v1")
-	protected.Use(AuthMiddleware(authService, signerURL))
+	protected.Use(AuthMiddleware(authService, signer))
 	// Every route that changes how the account is signed in to or recovered
 	// takes one of these: a session alone must not be enough.
 	checkProof, spendProof := requireReauth(authService.CheckReauthProof), requireReauth(authService.SpendReauthProof)
@@ -324,7 +324,7 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 }
 
 // SetupTestRouter creates a router for testing with minimal middleware.
-// signerURL="" disables unified-auth in tests.
+// an empty AuthConfig disables unified-auth in tests.
 func SetupTestRouter(authService *auth.AuthService, vaultService VaultService, folderService *vault.FolderService, entryService *vault.EntryService, secretService *vault.SecretService, passwordService *vault.PasswordService, tagService *vault.TagService, searchService *vault.SearchService, securityService *security.SecurityService, attachmentService *vault.AttachmentService, sharingService *vault.SharingService) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	
@@ -376,7 +376,7 @@ func SetupTestRouter(authService *auth.AuthService, vaultService VaultService, f
 
 	// Protected routes
 	protected := router.Group("/api/v1")
-	protected.Use(AuthMiddleware(authService, "" /* signerURL disabled in tests */))
+	protected.Use(AuthMiddleware(authService, config.AuthConfig{} /* signer disabled in tests */))
 	checkProof, spendProof := requireReauth(authService.CheckReauthProof), requireReauth(authService.SpendReauthProof)
 	{
 		auth := protected.Group("/auth")

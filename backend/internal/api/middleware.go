@@ -10,6 +10,7 @@ import (
 
 	"git.aegis-hq.xyz/coldforge/cloistr-common/errors"
 	"github.com/coldforge/vault/internal/auth"
+	"github.com/coldforge/vault/internal/config"
 	"github.com/coldforge/vault/internal/observability"
 	"github.com/gin-gonic/gin"
 )
@@ -83,14 +84,14 @@ var globalSignerCache = &signerSessionCache{entries: make(map[string]signerCache
 
 // resolveSignerPubkey validates a Cloistr signer session and returns the
 // associated pubkey, or "" if absent / unreachable. It forwards the caller's
-// auth_token cookie (or Authorization Bearer) to the signer's /api/v1/users/me.
-func resolveSignerPubkey(c *gin.Context, signerURL string) string {
-	if signerURL == "" {
+// session cookie (or Authorization Bearer) to the signer's /api/v1/users/me.
+func resolveSignerPubkey(c *gin.Context, signer config.AuthConfig) string {
+	if signer.SignerURL == "" {
 		return ""
 	}
 
 	var cacheKey, cookieVal, bearer string
-	if cookie, err := c.Cookie("auth_token"); err == nil && cookie != "" {
+	if cookie, err := c.Cookie(signer.CookieName); err == nil && cookie != "" {
 		cookieVal = cookie
 		cacheKey = "c:" + cookie
 	} else if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
@@ -109,12 +110,12 @@ func resolveSignerPubkey(c *gin.Context, signerURL string) string {
 	globalSignerCache.mu.RUnlock()
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, signerURL+"/api/v1/users/me", nil)
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, signer.SignerURL+"/api/v1/users/me", nil)
 	if err != nil {
 		return ""
 	}
 	if cookieVal != "" {
-		req.AddCookie(&http.Cookie{Name: "auth_token", Value: cookieVal})
+		req.AddCookie(&http.Cookie{Name: signer.CookieName, Value: cookieVal})
 	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
@@ -146,12 +147,12 @@ func resolveSignerPubkey(c *gin.Context, signerURL string) string {
 
 // AuthMiddleware validates vault session tokens. When no valid vault token is
 // present it falls back to a Cloistr signer session (unified-auth slice 3):
-// the browser-sent auth_token cookie (or Authorization Bearer) is forwarded to
+// the browser-sent session cookie (or Authorization Bearer) is forwarded to
 // the signer's /api/v1/users/me; on success the pubkey is resolved to a vault
 // user, lazily provisioning one if it does not yet exist.
 //
 // The existing token-based path is completely unchanged — this is additive only.
-func AuthMiddleware(authService *auth.AuthService, signerURL string) gin.HandlerFunc {
+func AuthMiddleware(authService *auth.AuthService, signer config.AuthConfig) gin.HandlerFunc {
 	return gin.HandlerFunc(func(c *gin.Context) {
 		// --- Primary path: vault session token (unchanged) ---
 		authHeader := c.GetHeader("Authorization")
@@ -178,7 +179,7 @@ func AuthMiddleware(authService *auth.AuthService, signerURL string) gin.Handler
 		}
 
 		// --- Fallback path: Cloistr signer session ---
-		if pubkey := resolveSignerPubkey(c, signerURL); pubkey != "" {
+		if pubkey := resolveSignerPubkey(c, signer); pubkey != "" {
 			user, err := authService.FindOrProvisionByNostrPubkey(pubkey)
 			if err != nil {
 				observability.Error("signer user provision failed", "error", err, "pubkey_prefix", pubkey[:min(16, len(pubkey))])

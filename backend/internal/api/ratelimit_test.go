@@ -225,7 +225,7 @@ func TestRateLimitZeroTurnsABucketOff(t *testing.T) {
 // SetupRouter must actually install the limiter it is given.
 func TestSetupRouterInstallsTheRateLimiter(t *testing.T) {
 	store := newMemLimitStore()
-	r := SetupRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "", "", config.ClientConfig{},
+	r := SetupRouter(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, "", config.AuthConfig{}, config.ClientConfig{},
 		RateLimitingMiddleware(store, testLimits))
 	for i := 1; i <= 5; i++ {
 		if w := doFrom(r, http.MethodGet, "/api/v1/info", "198.51.100.9"); w.Code == http.StatusTooManyRequests {

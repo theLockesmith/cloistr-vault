@@ -80,7 +80,7 @@ func newE2EServerWithDB(t *testing.T) (*httptest.Server, *database.DB) {
 		security.NewSecurityService(db),
 		vault.NewAttachmentService(db),
 		vault.NewSharingService(db),
-		"", "", config.ClientConfig{}, nil,
+		"", config.AuthConfig{}, config.ClientConfig{}, nil,
 	)
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)

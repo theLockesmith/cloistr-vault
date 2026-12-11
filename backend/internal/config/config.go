@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -67,7 +68,15 @@ type AuthConfig struct {
 	// session cookie / Bearer JWT and provisioning a vault user on first login.
 	// Empty string disables the feature. Env: VAULT_SIGNER_URL.
 	SignerURL string
+
+	// CookieName is the signer's session cookie: the only one read from the
+	// browser and the name it is forwarded to the signer under. Staging uses
+	// its own name because browsers also send production's .cloistr.xyz cookie
+	// to *.staging.cloistr.xyz. Env: CLOISTR_AUTH_COOKIE_NAME.
+	CookieName string
 }
+
+const defaultAuthCookieName = "auth_token"
 
 type ServerConfig struct {
 	Port string
@@ -171,7 +180,8 @@ func LoadConfig() (*Config, error) {
 			SessionDuration: getEnvInt("SESSION_DURATION_HOURS", 24),
 		},
 		Auth: AuthConfig{
-			SignerURL: os.Getenv("VAULT_SIGNER_URL"),
+			SignerURL:  os.Getenv("VAULT_SIGNER_URL"),
+			CookieName: getEnv("CLOISTR_AUTH_COOKIE_NAME", defaultAuthCookieName),
 		},
 		WebAuthn: WebAuthnConfig{
 			RPID:        os.Getenv("WEBAUTHN_RP_ID"),
@@ -183,6 +193,12 @@ func LoadConfig() (*Config, error) {
 			APIPerMinute:  getEnvInt("RATE_LIMIT_API_PER_MINUTE", 600),
 			AuthPerMinute: getEnvInt("RATE_LIMIT_AUTH_PER_MINUTE", 30),
 		},
+	}
+
+	// net/http silently drops a cookie with an invalid name, which would look
+	// like every signer session being signed out.
+	if err := (&http.Cookie{Name: cfg.Auth.CookieName}).Valid(); err != nil {
+		return nil, fmt.Errorf("config: CLOISTR_AUTH_COOKIE_NAME=%q is not a valid cookie name", cfg.Auth.CookieName)
 	}
 
 	if development {

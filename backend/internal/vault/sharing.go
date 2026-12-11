@@ -2,10 +2,13 @@ package vault
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/coldforge/vault/internal/database"
+	"github.com/coldforge/vault/internal/identity"
 	"github.com/coldforge/vault/internal/models"
 	"github.com/google/uuid"
 )
@@ -207,7 +210,13 @@ func (s *SharingService) InviteToTeam(teamID, inviterID uuid.UUID, req *models.I
 	return invitation, nil
 }
 
-// AcceptTeamInvitation accepts an invitation and adds the user to the team
+// ErrNotInvitee: the invitation was addressed to someone else.
+var ErrNotInvitee = errors.New("this invitation is not for your account")
+
+// AcceptTeamInvitation adds userID to the invitation's team, if the invitation
+// was addressed to one of userID's own sign-in identities (email or Nostr
+// key), is still pending and has not expired. The addressee is checked first,
+// so anyone else learns nothing about the invitation's state.
 func (s *SharingService) AcceptTeamInvitation(invitationID, userID uuid.UUID) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -215,14 +224,22 @@ func (s *SharingService) AcceptTeamInvitation(invitationID, userID uuid.UUID) er
 	}
 	defer tx.Rollback()
 
-	// Get invitation
+	// Lock it: two accepts of one invitation must not both succeed.
 	var inv models.TeamInvitation
 	err = tx.QueryRow(`
-		SELECT id, team_id, role, status, expires_at
-		FROM team_invitations WHERE id = $1
-	`, invitationID).Scan(&inv.ID, &inv.TeamID, &inv.Role, &inv.Status, &inv.ExpiresAt)
+		SELECT id, team_id, role, status, expires_at, invited_email, invited_pubkey
+		FROM team_invitations WHERE id = $1 FOR UPDATE
+	`, invitationID).Scan(&inv.ID, &inv.TeamID, &inv.Role, &inv.Status, &inv.ExpiresAt, &inv.InvitedEmail, &inv.InvitedPubkey)
 	if err != nil {
 		return fmt.Errorf("invitation not found")
+	}
+
+	addressed, err := invitedAccount(tx, userID, inv.InvitedEmail, inv.InvitedPubkey)
+	if err != nil {
+		return err
+	}
+	if !addressed {
+		return ErrNotInvitee
 	}
 
 	if inv.Status != "pending" {
@@ -251,6 +268,53 @@ func (s *SharingService) AcceptTeamInvitation(invitationID, userID uuid.UUID) er
 	}
 
 	return tx.Commit()
+}
+
+// invitedAccount reports whether an invitation to email or pubkey is addressed
+// to userID: one of its email sign-ins has that address (case and surrounding
+// space ignored), or one of its Nostr sign-ins has that key (hex or npub).
+func invitedAccount(tx *sql.Tx, userID uuid.UUID, email, pubkey *string) (bool, error) {
+	wantEmail := ""
+	if email != nil {
+		wantEmail = strings.ToLower(strings.TrimSpace(*email))
+	}
+	wantKey := ""
+	if pubkey != nil {
+		wantKey = strings.ToLower(strings.TrimSpace(*pubkey))
+		if strings.HasPrefix(wantKey, "npub1") {
+			hexKey, err := identity.DecodeNpub(wantKey)
+			if err != nil {
+				return false, nil
+			}
+			wantKey = strings.ToLower(hexKey)
+		}
+	}
+	if wantEmail == "" && wantKey == "" {
+		return false, nil
+	}
+
+	rows, err := tx.Query(`SELECT type, identifier, COALESCE(nostr_pubkey, '') FROM auth_methods WHERE user_id = $1`, userID)
+	if err != nil {
+		return false, fmt.Errorf("failed to read sign-in methods: %w", err)
+	}
+	defer rows.Close()
+	found := false
+	for rows.Next() {
+		var typ, identifier, key string
+		if err := rows.Scan(&typ, &identifier, &key); err != nil {
+			return false, fmt.Errorf("failed to read sign-in methods: %w", err)
+		}
+		switch {
+		case typ == "email" && wantEmail != "" && strings.ToLower(strings.TrimSpace(identifier)) == wantEmail:
+			found = true
+		case key != "" && wantKey != "" && strings.ToLower(key) == wantKey:
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("failed to read sign-in methods: %w", err)
+	}
+	return found, nil
 }
 
 // --- Folder Sharing Operations ---

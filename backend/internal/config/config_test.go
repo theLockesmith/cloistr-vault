@@ -243,3 +243,39 @@ func TestDevelopmentHonoursExplicitJWTSecret(t *testing.T) {
 		t.Errorf("JWTSecret = %q, want the explicit value", cfg.Security.JWTSecret)
 	}
 }
+
+func TestAuthCookieName(t *testing.T) {
+	for value, want := range map[string]string{
+		"":                           "auth_token",
+		"cloistr_staging_auth_token": "cloistr_staging_auth_token",
+	} {
+		production(t)
+		t.Setenv("CLOISTR_AUTH_COOKIE_NAME", value)
+		cfg, err := LoadConfig()
+		if err != nil {
+			t.Fatalf("CLOISTR_AUTH_COOKIE_NAME=%q: %v", value, err)
+		}
+		if cfg.Auth.CookieName != want {
+			t.Errorf("CLOISTR_AUTH_COOKIE_NAME=%q: CookieName = %q, want %q", value, cfg.Auth.CookieName, want)
+		}
+	}
+}
+
+func TestInvalidAuthCookieNameRefusesToStart(t *testing.T) {
+	for _, env := range []string{"production", "development"} {
+		for _, name := range []string{"auth token", " auth_token", "auth=token", "auth;token", "auth\ntoken", "aüth"} {
+			production(t)
+			t.Setenv("ENVIRONMENT", env)
+			if env == "development" {
+				t.Setenv("KUBERNETES_SERVICE_HOST", "")
+			}
+			t.Setenv("CLOISTR_AUTH_COOKIE_NAME", name)
+			_, err := LoadConfig()
+			if err == nil {
+				t.Errorf("%s: LoadConfig accepted CLOISTR_AUTH_COOKIE_NAME=%q", env, name)
+			} else if !strings.Contains(err.Error(), "CLOISTR_AUTH_COOKIE_NAME") {
+				t.Errorf("%s: error does not name the setting: %v", env, err)
+			}
+		}
+	}
+}

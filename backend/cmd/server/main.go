@@ -144,7 +144,7 @@ func main() {
 	)
 
 	// Setup router
-	router := api.SetupRouter(authService, vaultService, folderService, entryService, secretService, passwordService, tagService, searchService, securityService, attachmentService, sharingService, webDir, cfg.Auth.SignerURL, cfg.Client, rateLimit)
+	router := api.SetupRouter(authService, vaultService, folderService, entryService, secretService, passwordService, tagService, searchService, securityService, attachmentService, sharingService, webDir, cfg.Auth, cfg.Client, rateLimit)
 
 	// Create HTTP server
 	server := &http.Server{

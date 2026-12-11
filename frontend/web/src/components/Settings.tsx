@@ -5,7 +5,7 @@ import { useConfirmIdentity } from '../contexts/ReauthContext';
 import { PrfCancelledError, PrfUnsupportedError } from '../crypto/prf';
 import { canonicalCredentialId } from '../crypto/vault';
 import { Shield, Key, Zap, CheckCircle, AlertCircle, Search, ArrowLeft, Fingerprint, Plus, Trash2, Edit2, X, Mail } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
 interface WebAuthnCredential {
@@ -19,7 +19,7 @@ interface WebAuthnCredential {
 }
 
 export default function Settings() {
-  const { user, verifyNIP05, lookupNIP05, registerWebAuthnCredential, listWebAuthnCredentials, deleteWebAuthnCredential, updateWebAuthnCredential, isWebAuthnAvailable } = useAuth();
+  const { user, sessionMode, deleteAccount, verifyNIP05, lookupNIP05, registerWebAuthnCredential, listWebAuthnCredentials, deleteWebAuthnCredential, updateWebAuthnCredential, isWebAuthnAvailable } = useAuth();
   const [registering, setRegistering] = useState(false);
   const [nip05Busy, setNip05Busy] = useState(false);
   const [nip05Input, setNip05Input] = useState('');
@@ -38,6 +38,24 @@ export default function Settings() {
   const confirmIdentity = useConfirmIdentity();
   const { isLocked, enrolledPasskeys, enrollPasskeyUnlock, revokePasskeyUnlock } = useVault();
   const [busyCredential, setBusyCredential] = useState<string | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const navigate = useNavigate();
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText !== 'DELETE') return;
+    setDeleting(true);
+    try {
+      const proof = await confirmIdentity();
+      if (!proof) return;
+      await deleteAccount(proof);
+      navigate('/login', { replace: true });
+    } catch {
+      // Error handled in context
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const isNostrUser = user?.auth_method === 'nostr' || user?.nostr_pubkey;
   // Profiles stored before auth_method was set carry only a pubkey.
@@ -624,6 +642,46 @@ export default function Settings() {
           </div>
         </div>
       )}
+
+      <div className="card border border-red-500/40">
+        <div className="card-header">
+          <div className="flex items-center space-x-2">
+            <Trash2 className="h-5 w-5 text-red-500" />
+            <h2 className="card-title">Delete account</h2>
+          </div>
+        </div>
+        <div className="card-content space-y-3">
+          <p className="text-sm text-cloistr-text-muted">
+            This permanently deletes your Vault account and everything stored in it: all items,
+            folders, attachments, passkeys and recovery codes. It cannot be undone. If you want to
+            keep your items, use <strong>Export vault</strong> on the{' '}
+            <Link to="/" className="underline">dashboard</Link> first.
+          </p>
+          {sessionMode === 'signer' && (
+            <p className="text-sm text-cloistr-text-muted">
+              Your Cloistr sign-in is separate and is not deleted. If you open Vault with it again,
+              you start with a new, empty vault.
+            </p>
+          )}
+          <label htmlFor="delete-confirm" className="block text-sm">
+            Type <strong>DELETE</strong> to confirm
+          </label>
+          <input
+            id="delete-confirm"
+            className="input w-full"
+            value={deleteConfirmText}
+            onChange={(e) => setDeleteConfirmText(e.target.value)}
+            autoComplete="off"
+          />
+          <button
+            onClick={handleDeleteAccount}
+            disabled={deleteConfirmText !== 'DELETE' || deleting}
+            className="btn-primary w-full bg-red-600 hover:bg-red-700"
+          >
+            {deleting ? 'Deleting…' : 'Delete my account'}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

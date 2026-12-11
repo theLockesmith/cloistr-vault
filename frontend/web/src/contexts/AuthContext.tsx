@@ -66,6 +66,8 @@ interface AuthContextType {
   updateWebAuthnCredential: (credentialId: string, name: string) => Promise<void>;
   isWebAuthnAvailable: boolean;
   logout: () => void;
+  /** Deletes the signed-in account and everything in it, then signs out here. */
+  deleteAccount: (proof: string) => Promise<void>;
   loading: boolean;
   sessionMode: 'vault' | 'signer' | null;
   /**
@@ -880,6 +882,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const deleteAccount = async (proof: string) => {
+    try {
+      await axios.delete('/account', withProof(proof));
+    } catch (error: any) {
+      toast.error(error.response?.data?.message || 'Could not delete the account');
+      throw error;
+    }
+    setSessionEnded(null);
+    setToken(null);
+    setUser(null);
+    setSessionMode(null);
+    setSignerProbeError(null);
+    localStorage.removeItem('vault_token');
+    localStorage.removeItem('vault_user');
+    localStorage.removeItem('vault_session_mode');
+    delete axios.defaults.headers.common['Authorization'];
+    toast.success('Your account has been deleted');
+  };
+
   const logout = async () => {
     setSessionEnded(null);
     if (sessionMode === 'signer') {
@@ -935,6 +956,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     updateWebAuthnCredential,
     isWebAuthnAvailable,
     logout,
+    deleteAccount,
     loading,
     sessionMode,
     signerProbeError,

@@ -19,7 +19,7 @@ const accountPath = "/api/v1/account"
 func userIDOf(t *testing.T, db *database.DB, token string) string {
 	t.Helper()
 	var id string
-	if err := db.DB.QueryRow(`SELECT user_id FROM sessions WHERE token = $1`, token).Scan(&id); err != nil {
+	if err := db.QueryRow(`SELECT user_id FROM sessions WHERE token = $1`, token).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -29,7 +29,7 @@ func userIDOf(t *testing.T, db *database.DB, token string) string {
 // that point at userID.
 func rowsFor(t *testing.T, db *database.DB, userID string) map[string]int {
 	t.Helper()
-	rows, err := db.DB.Query(`
+	rows, err := db.Query(`
 		SELECT c.table_name, c.column_name FROM information_schema.columns c
 		JOIN information_schema.tables tb ON tb.table_name = c.table_name AND tb.table_schema = c.table_schema
 		WHERE c.table_schema = current_schema() AND tb.table_type = 'BASE TABLE' AND c.data_type = 'uuid'
@@ -54,7 +54,7 @@ func rowsFor(t *testing.T, db *database.DB, userID string) map[string]int {
 	for _, tc := range cols {
 		var n int
 		q := fmt.Sprintf(`SELECT count(*) FROM %q WHERE %q = $1`, tc[0], tc[1])
-		if err := db.DB.QueryRow(q, userID).Scan(&n); err != nil {
+		if err := db.QueryRow(q, userID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n > 0 {
@@ -71,7 +71,7 @@ func fill(t *testing.T, srv *httptest.Server, db *database.DB, token string) {
 	call(t, srv, http.MethodPost, "/api/v1/folders", token, mustJSON(t, map[string]string{"name": "f"}), http.StatusCreated, nil)
 	call(t, srv, http.MethodPost, "/api/v1/tags", token, mustJSON(t, map[string]string{"name": "t"}), http.StatusCreated, nil)
 	call(t, srv, http.MethodPost, reauthPath+"/passkey/begin", token, nil, http.StatusOK, nil)
-	if _, err := db.DB.Exec(`INSERT INTO audit_logs (user_id, action) VALUES ($1, 'test')`, userIDOf(t, db, token)); err != nil {
+	if _, err := db.Exec(`INSERT INTO audit_logs (user_id, action) VALUES ($1, 'test')`, userIDOf(t, db, token)); err != nil {
 		t.Fatal(err)
 	}
 }

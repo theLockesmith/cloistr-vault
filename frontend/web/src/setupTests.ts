@@ -33,3 +33,11 @@ if (typeof globalThis.crypto === 'undefined') {
     });
   }
 }
+
+// findBy*/waitFor give up after one second by default. The CI runners are
+// shared and often several times slower than a workstation, which turned
+// checks that wait on a scrypt decrypt or a re-render into random failures.
+// A passing check returns as soon as it passes; this only lengthens how long
+// a failing one takes to report.
+import { configure } from '@testing-library/react';
+configure({ asyncUtilTimeout: 10_000 });

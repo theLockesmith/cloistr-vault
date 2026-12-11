@@ -187,6 +187,9 @@ func (h *Handlers) NostrChallenge(c *gin.Context) {
 		return
 	}
 
+	// Keys are compared as lower-case hex, the form signed events carry.
+	req.PublicKey = strings.ToLower(req.PublicKey)
+
 	// A Nostr public key: 64 hex characters naming a point on the curve.
 	if len(req.PublicKey) != 64 {
 		errors.BadRequest(errors.CodeInvalidInput, "Invalid public key format").Abort(c)

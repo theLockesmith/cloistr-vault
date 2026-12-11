@@ -1,6 +1,8 @@
 package api
 
 import (
+	stderrors "errors"
+
 	"git.aegis-hq.xyz/coldforge/cloistr-common/errors"
 	"net/http"
 
@@ -176,6 +178,10 @@ func (h *SharingHandlers) AcceptTeamInvitation(c *gin.Context) {
 	}
 
 	err = h.sharingService.AcceptTeamInvitation(invitationID, userID)
+	if stderrors.Is(err, vault.ErrNotInvitee) {
+		errors.Forbidden(errors.CodeAccessDenied, err.Error()).Abort(c)
+		return
+	}
 	if err != nil {
 		errMsg := err.Error()
 		switch errMsg {

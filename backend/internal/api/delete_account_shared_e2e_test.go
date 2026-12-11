@@ -2,6 +2,8 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"github.com/google/uuid"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,11 +30,12 @@ func create(t *testing.T, srv *httptest.Server, token, path string, body any) st
 func TestDeleteAccount_OwnerMustAcknowledgeWhatOthersLose(t *testing.T) {
 	srv, db := newE2EServerWithDB(t)
 	owner := emailAccount(t, srv)
-	member := emailAccount(t, srv)
+	memberEmail := fmt.Sprintf("member-%s@example.test", uuid.NewString())
+	member := accountWithEmail(t, srv, memberEmail) // invitations go to one address (!190)
 	friend := emailAccount(t, srv)
 
 	team := create(t, srv, owner, "/api/v1/teams", map[string]string{"name": "Family"})
-	invite := create(t, srv, owner, "/api/v1/teams/"+team+"/invite", map[string]string{"email": "m@example.test", "role": "member"})
+	invite := create(t, srv, owner, "/api/v1/teams/"+team+"/invite", map[string]string{"email": memberEmail, "role": "member"})
 	call(t, srv, http.MethodPost, "/api/v1/invitations/"+invite+"/accept", member, nil, http.StatusOK, nil)
 	lonely := create(t, srv, owner, "/api/v1/teams", map[string]string{"name": "Just me"})
 	_ = lonely

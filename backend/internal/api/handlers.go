@@ -9,6 +9,7 @@ import (
 
 	"git.aegis-hq.xyz/coldforge/cloistr-common/errors"
 	"github.com/coldforge/vault/internal/auth"
+	"github.com/coldforge/vault/internal/crypto"
 	"github.com/coldforge/vault/internal/models"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -68,7 +69,9 @@ func (h *Handlers) Register(c *gin.Context) {
 			errors.Conflict(errors.CodeResourceExists, "User already exists").Abort(c)
 		case auth.ErrInvalidAuthMethod:
 			errors.BadRequest(errors.CodeValidationFailed, "Invalid authentication method").Abort(c)
-		case auth.ErrPasswordNotAccepted, auth.ErrInvalidAuthKey:
+		case auth.ErrClientOutdated:
+			errors.BadRequest(codeClientOutdated, msgClientOutdated).Abort(c)
+		case auth.ErrPasswordNotAccepted, auth.ErrInvalidAuthKey, auth.ErrKeyProofRequired:
 			errors.BadRequest(errors.CodeValidationFailed, err.Error()).Abort(c)
 		default:
 			errors.InternalError(errors.CodeInternalError, "Registration failed").Abort(c)
@@ -82,6 +85,12 @@ func (h *Handlers) Register(c *gin.Context) {
 // codeAuthUpgradeRequired tells the web client to repeat an email sign-in
 // once with the password alongside the auth key (see auth.loginEmailUser).
 const codeAuthUpgradeRequired = "AUTH_UPGRADE_REQUIRED"
+
+// codeClientOutdated: the page must be reloaded before it can do this.
+const (
+	codeClientOutdated = "CLIENT_OUTDATED"
+	msgClientOutdated  = "This page is out of date. Reload it and try again."
+)
 
 // Login user
 func (h *Handlers) Login(c *gin.Context) {
@@ -124,6 +133,10 @@ func (h *Handlers) Login(c *gin.Context) {
 		}
 
 		user, token, err := h.authService.AuthenticateWithNostr(*req.NostrPubkey, *req.SignedEvent)
+		if stderrors.Is(err, auth.ErrClientOutdated) {
+			errors.BadRequest(codeClientOutdated, msgClientOutdated).Abort(c)
+			return
+		}
 		if err != nil {
 			errors.Unauthorized(errors.CodeAuthInvalid, "Nostr authentication failed").Abort(c)
 			return
@@ -177,8 +190,12 @@ func (h *Handlers) NostrChallenge(c *gin.Context) {
 	// Keys are compared as lower-case hex, the form signed events carry.
 	req.PublicKey = strings.ToLower(req.PublicKey)
 
-	// Validate public key format
+	// A Nostr public key: 64 hex characters naming a point on the curve.
 	if len(req.PublicKey) != 64 {
+		errors.BadRequest(errors.CodeInvalidInput, "Invalid public key format").Abort(c)
+		return
+	}
+	if _, err := crypto.NostrPublicKeyFromHex(req.PublicKey); err != nil {
 		errors.BadRequest(errors.CodeInvalidInput, "Invalid public key format").Abort(c)
 		return
 	}

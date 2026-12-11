@@ -4,6 +4,15 @@ import toast from 'react-hot-toast';
 import { withSignerRetry, isRetryableSignerError } from '@cloistr/ui';
 import { getServiceConfig } from '@cloistr/collab-common/config';
 import { deriveAuthKey, normalizeEmail } from '../crypto/vault';
+import { ORIGIN_EVENT_TAG, withProof } from '../services/reauth';
+
+/** A team the account owns that other people are in. */
+export interface TeamLoss { id: string; name: string; other_members: number; shared_folders: number }
+/** A share of one of the account's folders that other people have. */
+export interface FolderLoss { id: string; folder_name: string; team_name?: string; other_people: number }
+export interface DeletionImpact { teams: TeamLoss[]; shared_folders: FolderLoss[] }
+/** The teams and shares the user agreed to remove with their account. */
+export interface DeletionAck { acknowledged_teams: string[]; acknowledged_shared_folders: string[] }
 
 interface User {
   id?: string;
@@ -58,12 +67,17 @@ interface AuthContextType {
   loginWithWebAuthn: (email: string) => Promise<void>;
   loginWithWebAuthnDiscoverable: () => Promise<void>;
   startPasskeyAutofill: (signal: AbortSignal) => Promise<PasskeyAutofillOutcome>;
-  registerWebAuthnCredential: (name: string) => Promise<WebAuthnCredential>;
+  /** `proof` comes from useConfirmIdentity(), as for deleteWebAuthnCredential. */
+  registerWebAuthnCredential: (name: string, proof: string) => Promise<WebAuthnCredential>;
   listWebAuthnCredentials: () => Promise<WebAuthnCredential[]>;
-  deleteWebAuthnCredential: (credentialId: string) => Promise<void>;
+  deleteWebAuthnCredential: (credentialId: string, proof: string) => Promise<void>;
   updateWebAuthnCredential: (credentialId: string, name: string) => Promise<void>;
   isWebAuthnAvailable: boolean;
   logout: () => void;
+  /** Deletes the signed-in account and everything in it, then signs out here. */
+  deleteAccount: (proof: string, ack?: DeletionAck) => Promise<void>;
+  /** What other people lose if this account is deleted. */
+  accountDeletionImpact: () => Promise<DeletionImpact>;
   loading: boolean;
   sessionMode: 'vault' | 'signer' | null;
   /**
@@ -405,13 +419,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error('No Nostr browser extension found. Install one (for example nos2x or Alby), or sign in through the Cloistr signer.');
       }
       // NIP-42-style proof: sign a kind 22242 event carrying a one-time
-      // challenge from the server. The key never leaves the extension.
+      // challenge from the server and naming this site, which is what tells it
+      // apart from a relay login. The key never leaves the extension.
       const pubkey: string = await nostr.getPublicKey();
       const { data } = await axios.post('/auth/nostr/challenge', { public_key: pubkey });
       const signed = await nostr.signEvent({
         kind: 22242,
         created_at: Math.floor(Date.now() / 1000),
-        tags: [['challenge', data.challenge]],
+        tags: [['challenge', data.challenge], [ORIGIN_EVENT_TAG, window.location.origin]],
         content: '',
       });
       const response = await axios.post('/auth/login', {
@@ -770,14 +785,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const registerWebAuthnCredential = async (name: string): Promise<WebAuthnCredential> => {
+  const registerWebAuthnCredential = async (name: string, proof: string): Promise<WebAuthnCredential> => {
     if (!isWebAuthnAvailable) {
       throw new Error('WebAuthn is not supported in this browser');
     }
 
     try {
       // Step 1: Get registration options from server
-      const beginResponse = await axios.post('/user/webauthn/register/begin');
+      const beginResponse = await axios.post('/user/webauthn/register/begin', undefined, withProof(proof));
       const options = beginResponse.data;
 
       // Convert base64url strings to ArrayBuffers
@@ -828,7 +843,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           attestationObject: arrayBufferToBase64Url(response.attestationObject),
           clientDataJSON: arrayBufferToBase64Url(response.clientDataJSON),
         },
-      });
+      }, withProof(proof));
 
       if (prfEnabled) {
         toast.success('Passkey registered — you can enable vault unlock for it in Settings');
@@ -855,9 +870,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const deleteWebAuthnCredential = async (credentialId: string) => {
+  const deleteWebAuthnCredential = async (credentialId: string, proof: string) => {
     try {
-      await axios.delete(`/user/webauthn/credentials/${encodeURIComponent(credentialId)}`);
+      await axios.delete(`/user/webauthn/credentials/${encodeURIComponent(credentialId)}`, withProof(proof));
       toast.success('Passkey removed successfully');
     } catch (error: any) {
       const message = error.response?.data?.error || 'Failed to remove passkey';
@@ -875,6 +890,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       toast.error(message);
       throw error;
     }
+  };
+
+  const accountDeletionImpact = async (): Promise<DeletionImpact> => (await axios.get('/account/deletion-impact')).data;
+
+  const deleteAccount = async (proof: string, ack?: DeletionAck) => {
+    try {
+      await axios.delete('/account', { ...withProof(proof), data: ack ?? {} });
+    } catch (error: any) {
+      toast.error(error.response?.data?.message || 'Could not delete the account');
+      throw error;
+    }
+    setSessionEnded(null);
+    setToken(null);
+    setUser(null);
+    setSessionMode(null);
+    setSignerProbeError(null);
+    localStorage.removeItem('vault_token');
+    localStorage.removeItem('vault_user');
+    localStorage.removeItem('vault_session_mode');
+    delete axios.defaults.headers.common['Authorization'];
+    toast.success('Your account has been deleted');
   };
 
   const logout = async () => {
@@ -922,6 +958,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     updateWebAuthnCredential,
     isWebAuthnAvailable,
     logout,
+    deleteAccount,
+    accountDeletionImpact,
     loading,
     sessionMode,
     signerProbeError,

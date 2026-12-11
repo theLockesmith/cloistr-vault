@@ -97,6 +97,9 @@ type RegisterRequest struct {
 	// 400 instead of being stored.
 	Password    *string `json:"password,omitempty"`
 	NostrPubkey *string `json:"nostr_pubkey,omitempty"`
+	// SignedEvent proves the caller holds NostrPubkey's private key: the same
+	// signed challenge a Nostr login takes.
+	SignedEvent *string `json:"signed_event,omitempty"`
 	VaultData   []byte  `json:"vault_data" binding:"required"`
 }
 

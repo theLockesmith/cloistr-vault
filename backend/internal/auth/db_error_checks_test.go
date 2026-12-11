@@ -46,7 +46,7 @@ func mockAuth(t *testing.T) (*AuthService, sqlmock.Sqlmock) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return &AuthService{db: db, challenges: newMemoryChallengeStore()}, mock
+	return &AuthService{origin: testOrigin, db: db, challenges: newMemoryChallengeStore()}, mock
 }
 
 func TestStoreWebAuthnSession_ReturnsDeleteFailure(t *testing.T) {

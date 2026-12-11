@@ -4,6 +4,7 @@ import { AuthProvider as NostrAuthProvider, SignerRecovery } from '@cloistr/ui';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { CryptoProvider } from './contexts/CryptoContext';
 import { VaultProvider, useVault } from './contexts/VaultContext';
+import { ReauthProvider } from './contexts/ReauthContext';
 import Login from './components/Login';
 import Register from './components/Register';
 import Dashboard from './components/Dashboard';
@@ -179,7 +180,9 @@ function App() {
       <AuthProvider>
         <CryptoProvider>
           <VaultProvider>
-            <AppRoutes />
+            <ReauthProvider>
+              <AppRoutes />
+            </ReauthProvider>
           </VaultProvider>
         </CryptoProvider>
       </AuthProvider>

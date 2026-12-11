@@ -72,6 +72,18 @@ describe('VaultClient', () => {
       const parsedEvent = JSON.parse(loginBody.signed_event); expect(parsedEvent.kind).toBe(22242);
     });
 
+    it('names the site it signs in to, without any path', async () => {
+      const fetchMock = mockFetch([
+        { status: 200, body: { challenge: TEST_CHALLENGE } },
+        { status: 200, body: { token: TEST_TOKEN, user: { id: 'u1' } } },
+      ]);
+      await new VaultClient({ baseUrl: 'https://vault.test/some/path/', signer, fetch: fetchMock }).login();
+      expect(vi.mocked(signer.signEvent).mock.calls[0][0].tags).toEqual([
+        ['challenge', TEST_CHALLENGE],
+        ['cloistr-vault-origin', 'https://vault.test'],
+      ]);
+    });
+
     it('throws on challenge failure', async () => {
       const fetchMock = mockFetch([
         { status: 400, body: { error: 'invalid pubkey' } },

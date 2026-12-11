@@ -15,8 +15,10 @@ import (
 	"github.com/google/uuid"
 )
 
+const testOrigin = "https://vault.test"
+
 func newTestAuth() *AuthService {
-	return &AuthService{challenges: newMemoryChallengeStore()}
+	return &AuthService{challenges: newMemoryChallengeStore(), origin: testOrigin}
 }
 
 func TestMemoryChallengeStore_LookupByValue(t *testing.T) {
@@ -122,8 +124,8 @@ func TestAuthenticateWithNostr_CrossReplicaAdmitsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	podA := &AuthService{challenges: shared}
-	podB := &AuthService{challenges: shared, db: db}
+	podA := &AuthService{origin: testOrigin, challenges: shared}
+	podB := &AuthService{origin: testOrigin, challenges: shared, db: db}
 
 	privKey, _ := btcec.NewPrivateKey()
 	pubKeyHex := hex.EncodeToString(btcschnorr.SerializePubKey(privKey.PubKey()))

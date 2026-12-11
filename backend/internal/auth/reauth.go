@@ -25,7 +25,26 @@ var (
 	ErrReauthRequired = errors.New("confirm it's you first")
 	// ErrReauthFailed: the method offered did not check out.
 	ErrReauthFailed = errors.New("could not confirm it's you")
+	// ErrUnknownReauthAction: the confirmation did not name an action it is for.
+	ErrUnknownReauthAction = errors.New("unknown action to confirm")
 )
+
+// The actions a proof can be for. A proof works only for the one it was
+// issued for, so confirming one change cannot authorise another.
+const (
+	ActionAddPasskey         = "add_passkey"
+	ActionRemovePasskey      = "remove_passkey"
+	ActionRegenerateRecovery = "regenerate_recovery_codes"
+	ActionDeleteAccount      = "delete_account"
+)
+
+func validReauthAction(action string) bool {
+	switch action {
+	case ActionAddPasskey, ActionRemovePasskey, ActionRegenerateRecovery, ActionDeleteAccount:
+		return true
+	}
+	return false
+}
 
 const (
 	reauthProofTTL = 5 * time.Minute
@@ -75,7 +94,10 @@ func (a *AuthService) ReauthMethods(userID uuid.UUID) ([]string, error) {
 // ReauthWithEmail proves the account's email sign-in with its auth key. It never
 // takes the password: an account not yet upgraded to an auth key gets
 // ErrAuthUpgradeRequired, and upgrades by signing in once.
-func (a *AuthService) ReauthWithEmail(userID uuid.UUID, authKey *string) (string, error) {
+func (a *AuthService) ReauthWithEmail(userID uuid.UUID, authKey *string, action string) (string, error) {
+	if !validReauthAction(action) {
+		return "", ErrUnknownReauthAction
+	}
 	if authKey == nil {
 		return "", ErrReauthFailed
 	}
@@ -97,7 +119,7 @@ func (a *AuthService) ReauthWithEmail(userID uuid.UUID, authKey *string) (string
 	if user.ID != userID {
 		return "", ErrReauthFailed
 	}
-	return a.issueReauthProof(userID, "email")
+	return a.issueReauthProof(userID, "email", action)
 }
 
 // BeginReauthNostr issues a challenge for the account's own Nostr key.
@@ -110,7 +132,10 @@ func (a *AuthService) BeginReauthNostr(userID uuid.UUID) (*Challenge, error) {
 }
 
 // ReauthWithNostr proves the account's Nostr key with a signed event.
-func (a *AuthService) ReauthWithNostr(userID uuid.UUID, signedEventJSON string) (string, error) {
+func (a *AuthService) ReauthWithNostr(userID uuid.UUID, signedEventJSON, action string) (string, error) {
+	if !validReauthAction(action) {
+		return "", ErrUnknownReauthAction
+	}
 	pubkey, err := a.nostrPubkeyOf(userID)
 	if err != nil {
 		return "", err
@@ -122,7 +147,7 @@ func (a *AuthService) ReauthWithNostr(userID uuid.UUID, signedEventJSON string) 
 		}
 		return "", err
 	}
-	return a.issueReauthProof(userID, "nostr")
+	return a.issueReauthProof(userID, "nostr", action)
 }
 
 func (a *AuthService) nostrPubkeyOf(userID uuid.UUID) (string, error) {
@@ -155,7 +180,10 @@ func (a *AuthService) BeginReauthPasskey(userID uuid.UUID) (*protocol.Credential
 }
 
 // ReauthWithPasskey proves one of the account's passkeys.
-func (a *AuthService) ReauthWithPasskey(userID uuid.UUID, response *protocol.ParsedCredentialAssertionData) (string, error) {
+func (a *AuthService) ReauthWithPasskey(userID uuid.UUID, response *protocol.ParsedCredentialAssertionData, action string) (string, error) {
+	if !validReauthAction(action) {
+		return "", ErrUnknownReauthAction
+	}
 	user, err := a.userWithPasskeys(userID)
 	if err != nil {
 		return "", err
@@ -175,7 +203,7 @@ func (a *AuthService) ReauthWithPasskey(userID uuid.UUID, response *protocol.Par
 	if err := a.updateCredentialUsage(credential.ID, credential.Authenticator.SignCount); err != nil {
 		observability.Warn("failed to update credential usage", "error", err)
 	}
-	return a.issueReauthProof(userID, "passkey")
+	return a.issueReauthProof(userID, "passkey", action)
 }
 
 func (a *AuthService) userWithPasskeys(userID uuid.UUID) (*WebAuthnUser, error) {
@@ -197,9 +225,9 @@ func (a *AuthService) userWithPasskeys(userID uuid.UUID) (*WebAuthnUser, error) 
 	return user, nil
 }
 
-// issueReauthProof returns a proof for userID. Only its hash is stored, in the
-// challenge table both replicas share.
-func (a *AuthService) issueReauthProof(userID uuid.UUID, method string) (string, error) {
+// issueReauthProof returns a proof for userID and action. Only its hash is
+// stored, in the challenge table both replicas share.
+func (a *AuthService) issueReauthProof(userID uuid.UUID, method, action string) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("failed to generate proof: %w", err)
@@ -210,12 +238,12 @@ func (a *AuthService) issueReauthProof(userID uuid.UUID, method string) (string,
 		Value:     hashReauthProof(proof),
 		UserID:    userID,
 		ExpiresAt: time.Now().Add(reauthProofTTL),
-		Metadata:  map[string]interface{}{"purpose": purposeReauthProof},
+		Metadata:  map[string]interface{}{"purpose": purposeReauthProof, "action": action},
 	})
 	if err != nil {
 		return "", err
 	}
-	observability.Info("user confirmed identity", "user_id", userID.String(), "method", method)
+	observability.Info("user confirmed identity", "user_id", userID.String(), "method", method, "action", action)
 	return proof, nil
 }
 
@@ -224,17 +252,17 @@ func hashReauthProof(proof string) string {
 	return "proof:" + hex.EncodeToString(sum[:])
 }
 
-// CheckReauthProof reports whether proof is live and belongs to userID,
-// without spending it. Returns ErrReauthRequired when it is not.
-func (a *AuthService) CheckReauthProof(userID uuid.UUID, proof string) error {
-	_, err := a.findReauthProof(userID, proof)
+// CheckReauthProof reports whether proof is live, belongs to userID and was
+// issued for action, without spending it. Returns ErrReauthRequired when not.
+func (a *AuthService) CheckReauthProof(userID uuid.UUID, proof, action string) error {
+	_, err := a.findReauthProof(userID, proof, action)
 	return err
 }
 
 // SpendReauthProof is CheckReauthProof, then uses the proof up: of concurrent
 // requests with one proof, exactly one succeeds.
-func (a *AuthService) SpendReauthProof(userID uuid.UUID, proof string) error {
-	ch, err := a.findReauthProof(userID, proof)
+func (a *AuthService) SpendReauthProof(userID uuid.UUID, proof, action string) error {
+	ch, err := a.findReauthProof(userID, proof, action)
 	if err != nil {
 		return err
 	}
@@ -248,7 +276,7 @@ func (a *AuthService) SpendReauthProof(userID uuid.UUID, proof string) error {
 	return nil
 }
 
-func (a *AuthService) findReauthProof(userID uuid.UUID, proof string) (*Challenge, error) {
+func (a *AuthService) findReauthProof(userID uuid.UUID, proof, action string) (*Challenge, error) {
 	if proof == "" {
 		return nil, ErrReauthRequired
 	}
@@ -256,7 +284,7 @@ func (a *AuthService) findReauthProof(userID uuid.UUID, proof string) (*Challeng
 	if err != nil {
 		return nil, err
 	}
-	if ch == nil || ch.Metadata["purpose"] != purposeReauthProof || ch.UserID != userID || time.Now().After(ch.ExpiresAt) {
+	if ch == nil || ch.Metadata["purpose"] != purposeReauthProof || ch.Metadata["action"] != action || ch.UserID != userID || time.Now().After(ch.ExpiresAt) {
 		return nil, ErrReauthRequired
 	}
 	return ch, nil

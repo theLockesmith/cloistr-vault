@@ -9,6 +9,7 @@ import (
 
 	"git.aegis-hq.xyz/coldforge/cloistr-common/errors"
 	"github.com/coldforge/vault/internal/auth"
+	"github.com/coldforge/vault/internal/crypto"
 	"github.com/coldforge/vault/internal/models"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -186,8 +187,12 @@ func (h *Handlers) NostrChallenge(c *gin.Context) {
 		return
 	}
 
-	// Validate public key format
+	// A Nostr public key: 64 hex characters naming a point on the curve.
 	if len(req.PublicKey) != 64 {
+		errors.BadRequest(errors.CodeInvalidInput, "Invalid public key format").Abort(c)
+		return
+	}
+	if _, err := crypto.NostrPublicKeyFromHex(req.PublicKey); err != nil {
 		errors.BadRequest(errors.CodeInvalidInput, "Invalid public key format").Abort(c)
 		return
 	}

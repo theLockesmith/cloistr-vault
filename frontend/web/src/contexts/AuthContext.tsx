@@ -6,6 +6,14 @@ import { getServiceConfig } from '@cloistr/collab-common/config';
 import { deriveAuthKey, normalizeEmail } from '../crypto/vault';
 import { ORIGIN_EVENT_TAG, withProof } from '../services/reauth';
 
+/** A team the account owns that other people are in. */
+export interface TeamLoss { id: string; name: string; other_members: number; shared_folders: number }
+/** A share of one of the account's folders that other people have. */
+export interface FolderLoss { id: string; folder_name: string; team_name?: string; other_people: number }
+export interface DeletionImpact { teams: TeamLoss[]; shared_folders: FolderLoss[] }
+/** The teams and shares the user agreed to remove with their account. */
+export interface DeletionAck { acknowledged_teams: string[]; acknowledged_shared_folders: string[] }
+
 interface User {
   id?: string;
   email?: string;
@@ -67,7 +75,9 @@ interface AuthContextType {
   isWebAuthnAvailable: boolean;
   logout: () => void;
   /** Deletes the signed-in account and everything in it, then signs out here. */
-  deleteAccount: (proof: string) => Promise<void>;
+  deleteAccount: (proof: string, ack?: DeletionAck) => Promise<void>;
+  /** What other people lose if this account is deleted. */
+  accountDeletionImpact: () => Promise<DeletionImpact>;
   loading: boolean;
   sessionMode: 'vault' | 'signer' | null;
   /**
@@ -882,9 +892,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const deleteAccount = async (proof: string) => {
+  const accountDeletionImpact = async (): Promise<DeletionImpact> => (await axios.get('/account/deletion-impact')).data;
+
+  const deleteAccount = async (proof: string, ack?: DeletionAck) => {
     try {
-      await axios.delete('/account', withProof(proof));
+      await axios.delete('/account', { ...withProof(proof), data: ack ?? {} });
     } catch (error: any) {
       toast.error(error.response?.data?.message || 'Could not delete the account');
       throw error;
@@ -947,6 +959,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isWebAuthnAvailable,
     logout,
     deleteAccount,
+    accountDeletionImpact,
     loading,
     sessionMode,
     signerProbeError,

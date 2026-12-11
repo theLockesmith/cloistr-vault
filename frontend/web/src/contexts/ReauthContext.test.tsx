@@ -39,7 +39,7 @@ function Page() {
   const [result, setResult] = useState('none');
   return (
     <>
-      <button onClick={async () => setResult(String(await confirm()))}>go</button>
+      <button onClick={async () => setResult(String(await confirm('add_passkey')))}>go</button>
       <p>result: {result}</p>
     </>
   );
@@ -74,7 +74,7 @@ it('password: sends the derived key and never the password', async () => {
   fireEvent.change(await screen.findByLabelText('Master password'), { target: { value: 'hunter22' } });
   fireEvent.click(screen.getByText('Confirm with password'));
   expect(await screen.findByText('result: proof-1', {}, { timeout: 15000 })).toBeTruthy();
-  expect(bodies()).toEqual([{ method: 'email', auth_key: await deriveAuthKey('a@example.invalid', 'hunter22') }]);
+  expect(bodies()).toEqual([{ method: 'email', action: 'add_passkey', auth_key: await deriveAuthKey('a@example.invalid', 'hunter22') }]);
   expect(screen.queryByRole('dialog')).toBeNull();
 }, 30000);
 
@@ -105,6 +105,7 @@ it('Cloistr sign-in: signs the tagged challenge, keeps nothing, disconnects', as
   fireEvent.click(screen.getByText('connect'));
   expect(await screen.findByText('result: proof-1', {}, { timeout: 5000 })).toBeTruthy();
   expect(JSON.parse(bodies()[0].signed_event)).toMatchObject({ kind: 22242, tags: [['challenge', 'c1'], ['confirm-tag', '1'], ['cloistr-vault-origin', window.location.origin]] });
+  expect(bodies()[0].action).toBe('add_passkey');
   expect(providerProps).toHaveBeenCalledWith(expect.objectContaining({ storage: null, autoRestore: false }));
   await waitFor(() => expect(disconnect).toHaveBeenCalledTimes(1));
 });

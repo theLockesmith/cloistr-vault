@@ -30,12 +30,12 @@ type proofReply struct {
 	Proof string `json:"proof"`
 }
 
-// proveEmail confirms an email account made with zkAuthKey.
-func proveEmail(t *testing.T, srv *httptest.Server, token string) string {
+// proveEmail confirms an email account made with zkAuthKey, for action.
+func proveEmail(t *testing.T, srv *httptest.Server, token, action string) string {
 	t.Helper()
 	var r proofReply
 	call(t, srv, http.MethodPost, reauthPath, token,
-		mustJSON(t, map[string]string{"method": "email", "auth_key": zkAuthKey}), http.StatusOK, &r)
+		mustJSON(t, map[string]string{"method": "email", "auth_key": zkAuthKey, "action": action}), http.StatusOK, &r)
 	return r.Proof
 }
 
@@ -111,7 +111,7 @@ func reauthChallenge(t *testing.T, srv *httptest.Server, token string) string {
 }
 
 func nostrReauthBody(t *testing.T, event string) []byte {
-	return mustJSON(t, map[string]string{"method": "nostr", "signed_event": event})
+	return mustJSON(t, map[string]string{"method": "nostr", "signed_event": event, "action": auth.ActionAddPasskey})
 }
 
 func addPasskey(t *testing.T, srv *httptest.Server, token, proof string) *authenticator {
@@ -134,7 +134,7 @@ func wantCode(t *testing.T, reply, code string) {
 func TestReauth_SessionAloneChangesNothing(t *testing.T) {
 	srv := newE2EServer(t)
 	token := emailAccount(t, srv)
-	addPasskey(t, srv, token, proveEmail(t, srv, token))
+	addPasskey(t, srv, token, proveEmail(t, srv, token, auth.ActionAddPasskey))
 
 	for _, proof := range []string{"", "made-up", strings.Repeat("0", 64)} {
 		for _, r := range []struct{ method, path string }{
@@ -153,7 +153,7 @@ func TestReauth_SessionAloneChangesNothing(t *testing.T) {
 func TestReauth_FinishIsCheckedToo(t *testing.T) {
 	srv := newE2EServer(t)
 	token := emailAccount(t, srv)
-	proof := proveEmail(t, srv, token)
+	proof := proveEmail(t, srv, token, auth.ActionAddPasskey)
 	var creation publicKeyOptions
 	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", token, proof, nil, http.StatusOK, &creation)
 	body := newAuthenticator(t).attestation(t, creation.PublicKey.Challenge)
@@ -168,7 +168,7 @@ func TestReauth_FinishIsCheckedToo(t *testing.T) {
 func TestReauth_ProofIsForOneAccountAndExpires(t *testing.T) {
 	srv, db := newE2EServerWithDB(t)
 	alice, bob := emailAccount(t, srv), emailAccount(t, srv)
-	proof := proveEmail(t, srv, alice)
+	proof := proveEmail(t, srv, alice, auth.ActionRegenerateRecovery)
 	callProof(t, srv, http.MethodPost, "/api/v1/recovery/regenerate", bob, proof, nil, http.StatusForbidden, nil)
 
 	if _, err := db.Exec(`UPDATE auth_challenges SET expires_at = NOW() - INTERVAL '1 second'`); err != nil {
@@ -180,7 +180,7 @@ func TestReauth_ProofIsForOneAccountAndExpires(t *testing.T) {
 func TestReauth_ProofWorksOnceUnderConcurrency(t *testing.T) {
 	srv := newE2EServer(t)
 	token := emailAccount(t, srv)
-	proof := proveEmail(t, srv, token)
+	proof := proveEmail(t, srv, token, auth.ActionRegenerateRecovery)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	ok := 0
@@ -218,8 +218,8 @@ func TestReauth_EmailAccount(t *testing.T) {
 	srv, db := newE2EServerWithDB(t)
 	token := emailAccount(t, srv)
 	wantCode(t, call(t, srv, http.MethodPost, reauthPath, token,
-		mustJSON(t, map[string]string{"method": "email", "auth_key": strings.Repeat("cd", 32)}), http.StatusForbidden, nil), "REAUTH_FAILED")
-	proof := proveEmail(t, srv, token)
+		mustJSON(t, map[string]string{"method": "email", "auth_key": strings.Repeat("cd", 32), "action": auth.ActionRegenerateRecovery}), http.StatusForbidden, nil), "REAUTH_FAILED")
+	proof := proveEmail(t, srv, token, auth.ActionRegenerateRecovery)
 	callProof(t, srv, http.MethodPost, "/api/v1/recovery/regenerate", token, proof, nil, http.StatusOK, nil)
 
 	// An account from before auth keys never sends its password here. Signing in
@@ -229,10 +229,10 @@ func TestReauth_EmailAccount(t *testing.T) {
 	_, r := zkLogin(t, srv.URL, map[string]any{"method": "email", "email": email, "password": "old-password"})
 	legacy, _ := r["token"].(string)
 	wantCode(t, call(t, srv, http.MethodPost, reauthPath, legacy, mustJSON(t, map[string]string{
-		"method": "email", "auth_key": zkAuthKey, "password": "old-password"}), http.StatusConflict, nil), "AUTH_UPGRADE_REQUIRED")
+		"method": "email", "auth_key": zkAuthKey, "password": "old-password", "action": auth.ActionAddPasskey}), http.StatusConflict, nil), "AUTH_UPGRADE_REQUIRED")
 	_, r = zkLogin(t, srv.URL, map[string]any{"method": "email", "email": email, "password": "old-password", "auth_key": zkAuthKey})
 	upgraded, _ := r["token"].(string)
-	addPasskey(t, srv, upgraded, proveEmail(t, srv, upgraded))
+	addPasskey(t, srv, upgraded, proveEmail(t, srv, upgraded, auth.ActionAddPasskey))
 }
 
 func TestReauth_NostrOnlyAccount(t *testing.T) {
@@ -279,11 +279,15 @@ func TestReauth_Passkey(t *testing.T) {
 	call(t, srv, http.MethodPost, "/api/v1/auth/webauthn/login/finish", "",
 		authn.assertion(t, authn.key, login.PublicKey.Challenge, nil, map[string]string{"email": email}), http.StatusOK, &in)
 
-	prove := func(a *authenticator, challenge string, status int) proofReply {
+	prove := func(a *authenticator, challenge string, status int, action ...string) proofReply {
 		t.Helper()
 		var p proofReply
+		act := auth.ActionAddPasskey
+		if len(action) > 0 {
+			act = action[0]
+		}
 		call(t, srv, http.MethodPost, reauthPath, in.Token, mustJSON(t, map[string]interface{}{
-			"method": "passkey", "credential": json.RawMessage(a.assertion(t, a.key, challenge, nil, nil)),
+			"method": "passkey", "action": act, "credential": json.RawMessage(a.assertion(t, a.key, challenge, nil, nil)),
 		}), status, &p)
 		return p
 	}
@@ -302,7 +306,7 @@ func TestReauth_Passkey(t *testing.T) {
 	p := prove(authn, begin(), http.StatusOK)
 	addPasskey(t, srv, in.Token, p.Proof)
 	callProof(t, srv, http.MethodDelete, "/api/v1/user/webauthn/credentials/"+urlB64(authn.credID), in.Token,
-		prove(authn, begin(), http.StatusOK).Proof, nil, http.StatusOK, nil)
+		prove(authn, begin(), http.StatusOK, auth.ActionRemovePasskey).Proof, nil, http.StatusOK, nil)
 	if n := credentialCount(t, srv, in.Token); n != 1 {
 		t.Errorf("%d passkeys, want 1", n)
 	}

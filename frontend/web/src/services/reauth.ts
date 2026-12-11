@@ -10,6 +10,9 @@ import { base64UrlToBytes, bytesToBase64Url } from '../crypto/encoding';
 
 export type ReauthMethod = 'email' | 'nostr' | 'passkey';
 
+/** What a proof is for. The server accepts it for that action only. */
+export type ReauthAction = 'add_passkey' | 'remove_passkey' | 'regenerate_recovery_codes' | 'delete_account';
+
 /** Request config that attaches a proof. */
 export const withProof = (proof: string) => ({ headers: { 'X-Reauth-Proof': proof } });
 
@@ -20,11 +23,11 @@ export async function reauthMethods(): Promise<ReauthMethod[]> {
   return (await axios.get('/auth/reauth/methods')).data.methods;
 }
 
-export async function proveWithPassword(email: string, password: string): Promise<string> {
-  return submit({ method: 'email', auth_key: await deriveAuthKey(normalizeEmail(email), password) });
+export async function proveWithPassword(email: string, password: string, action: ReauthAction): Promise<string> {
+  return submit({ method: 'email', action, auth_key: await deriveAuthKey(normalizeEmail(email), password) });
 }
 
-export async function proveWithPasskey(): Promise<string> {
+export async function proveWithPasskey(action: ReauthAction): Promise<string> {
   const { publicKey } = (await axios.post('/auth/reauth/passkey/begin')).data;
   const credential = (await navigator.credentials.get({
     publicKey: {
@@ -38,6 +41,7 @@ export async function proveWithPasskey(): Promise<string> {
   const encode = (b: ArrayBuffer) => bytesToBase64Url(new Uint8Array(b));
   return submit({
     method: 'passkey',
+    action,
     credential: {
       id: credential.id,
       rawId: encode(credential.rawId),
@@ -60,7 +64,7 @@ export interface EventSigner {
   signEvent(event: any): Promise<unknown>;
 }
 
-export async function proveWithNostr(signer: EventSigner): Promise<string> {
+export async function proveWithNostr(signer: EventSigner, action: ReauthAction): Promise<string> {
   const { challenge, tag } = (await axios.post('/auth/reauth/nostr/challenge')).data;
   const signed = await signer.signEvent({
     kind: 22242,
@@ -69,5 +73,5 @@ export async function proveWithNostr(signer: EventSigner): Promise<string> {
     tags: [['challenge', challenge], [tag, '1'], [ORIGIN_EVENT_TAG, window.location.origin]],
     content: '',
   });
-  return submit({ method: 'nostr', signed_event: JSON.stringify(signed) });
+  return submit({ method: 'nostr', action, signed_event: JSON.stringify(signed) });
 }

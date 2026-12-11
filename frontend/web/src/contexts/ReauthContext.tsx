@@ -4,28 +4,31 @@ import { getServiceConfig } from '@cloistr/collab-common/config';
 import { Fingerprint, Key, ShieldCheck } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import {
-  EventSigner, ReauthMethod, proveWithNostr, proveWithPasskey, proveWithPassword, reauthMethods,
+  EventSigner, ReauthAction, ReauthMethod, proveWithNostr, proveWithPasskey, proveWithPassword, reauthMethods,
 } from '../services/reauth';
 
-/** Asks the user to confirm it's them. Resolves to a proof, or null if they cancel. */
-type ConfirmIdentity = () => Promise<string | null>;
+/**
+ * Asks the user to confirm it's them, for one action. Resolves to a proof that
+ * works only for that action, or null if they cancel.
+ */
+type ConfirmIdentity = (action: ReauthAction) => Promise<string | null>;
 
 const ReauthContext = createContext<ConfirmIdentity | undefined>(undefined);
 
 export function ReauthProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const [open, setOpen] = useState(false);
+  const [action, setAction] = useState<ReauthAction | null>(null);
   const resolveRef = useRef<((proof: string | null) => void) | null>(null);
 
   const finish = useCallback((proof: string | null) => {
     resolveRef.current?.(proof);
     resolveRef.current = null;
-    setOpen(false);
+    setAction(null);
   }, []);
 
-  const confirmIdentity = useCallback<ConfirmIdentity>(() => {
+  const confirmIdentity = useCallback<ConfirmIdentity>((next) => {
     resolveRef.current?.(null);
-    setOpen(true);
+    setAction(next);
     return new Promise((resolve) => { resolveRef.current = resolve; });
   }, []);
 
@@ -37,7 +40,7 @@ export function ReauthProvider({ children }: { children: ReactNode }) {
   return (
     <ReauthContext.Provider value={confirmIdentity}>
       {children}
-      {open && user && <ReauthDialog email={user.email} onDone={finish} />}
+      {action && user && <ReauthDialog email={user.email} action={action} onDone={finish} />}
     </ReauthContext.Provider>
   );
 }
@@ -48,7 +51,11 @@ export function useConfirmIdentity(): ConfirmIdentity {
   return confirm;
 }
 
-function ReauthDialog({ email, onDone }: { email?: string; onDone: (proof: string | null) => void }) {
+function ReauthDialog({ email, action, onDone }: {
+  email?: string;
+  action: ReauthAction;
+  onDone: (proof: string | null) => void;
+}) {
   const [methods, setMethods] = useState<ReauthMethod[] | null>(null);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -90,7 +97,7 @@ function ReauthDialog({ email, onDone }: { email?: string; onDone: (proof: strin
       // signature and must not be left behind in the browser.
       <NostrAuthProvider storage={null} autoRestore={false}>
         <SignerConfirm
-          onSigner={(signer) => attempt(() => proveWithNostr(signer))}
+          onSigner={(signer) => attempt(() => proveWithNostr(signer, action))}
           onClose={closeSigner}
         />
       </NostrAuthProvider>
@@ -114,14 +121,16 @@ function ReauthDialog({ email, onDone }: { email?: string; onDone: (proof: strin
           <h2 id="reauth-title" className="text-lg font-semibold">Confirm it's you</h2>
         </div>
         <p className="text-sm text-cloistr-text-muted">
-          This changes how you sign in, so confirm with a method you already use.
+          {action === 'delete_account'
+            ? 'This deletes your account, so confirm with a method you already use.'
+            : 'This changes how you sign in, so confirm with a method you already use.'}
         </p>
         {!methods && !error && <p className="text-sm">Loading…</p>}
 
         {has('email') && email && (
           <form
             className="space-y-2"
-            onSubmit={(e) => { e.preventDefault(); void attempt(() => proveWithPassword(email, password)); }}
+            onSubmit={(e) => { e.preventDefault(); void attempt(() => proveWithPassword(email, password, action)); }}
           >
             <label htmlFor="reauth-password" className="text-sm font-medium">Master password</label>
             <input
@@ -140,12 +149,12 @@ function ReauthDialog({ email, onDone }: { email?: string; onDone: (proof: strin
           </form>
         )}
         {has('passkey') && (
-          <button type="button" className="btn-outline w-full" style={{ minHeight: '44px' }} disabled={busy} onClick={() => attempt(proveWithPasskey)}>
+          <button type="button" className="btn-outline w-full" style={{ minHeight: '44px' }} disabled={busy} onClick={() => attempt(() => proveWithPasskey(action))}>
             <Fingerprint className="h-4 w-4 mr-2" aria-hidden="true" /> Use a passkey you already have
           </button>
         )}
         {has('nostr') && extension && (
-          <button type="button" className="btn-outline w-full" style={{ minHeight: '44px' }} disabled={busy} onClick={() => attempt(() => proveWithNostr(extension))}>
+          <button type="button" className="btn-outline w-full" style={{ minHeight: '44px' }} disabled={busy} onClick={() => attempt(() => proveWithNostr(extension, action))}>
             <Key className="h-4 w-4 mr-2" aria-hidden="true" /> Use your browser extension
           </button>
         )}

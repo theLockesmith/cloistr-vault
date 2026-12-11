@@ -47,7 +47,7 @@ func passkeyUser(t *testing.T) (*httptest.Server, string, *authenticator, []byte
 
 	authn := newAuthenticator(t)
 	var creation publicKeyOptions
-	proof := proveEmail(t, srv, reg.Token)
+	proof := proveEmail(t, srv, reg.Token, "add_passkey")
 	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", reg.Token, proof, nil, http.StatusOK, &creation)
 	userHandle, err := b64.DecodeString(creation.PublicKey.User.ID)
 	if err != nil {

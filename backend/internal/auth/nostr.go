@@ -61,9 +61,38 @@ func (a *AuthService) issueNostrChallenge(pubkey, purpose string, userID uuid.UU
 	return challenge, nil
 }
 
+// OriginEventTag names the site a signed event is for. Nostr clients sign kind
+// 22242 for any relay that asks, over whatever challenge the relay sends, so the
+// challenge alone does not show the user meant to sign in here.
+const OriginEventTag = "cloistr-vault-origin"
+
+// checkEventOrigin requires exactly one origin tag, holding exactly this
+// server's configured origin, and no relay tag.
+func (a *AuthService) checkEventOrigin(event *crypto.NostrEvent) error {
+	var origins [][]string
+	for _, tag := range event.Tags {
+		if len(tag) == 0 {
+			continue
+		}
+		switch tag[0] {
+		case "relay":
+			return ErrInvalidCredentials
+		case OriginEventTag:
+			origins = append(origins, tag)
+		}
+	}
+	if len(origins) == 0 {
+		return ErrClientOutdated
+	}
+	if a.origin == "" || len(origins) != 1 || len(origins[0]) != 2 || origins[0][1] != a.origin {
+		return ErrInvalidCredentials
+	}
+	return nil
+}
+
 // verifyNostrChallengeEvent checks that signedEventJSON is a NIP-42 style event
-// by pubkey over a live challenge issued for purpose and userID, and uses the
-// challenge up.
+// by pubkey, for this site, over a live challenge issued for purpose and
+// userID, and uses the challenge up.
 func (a *AuthService) verifyNostrChallengeEvent(pubkey, signedEventJSON, purpose string, userID uuid.UUID) error {
 	var event crypto.NostrEvent
 	if err := json.Unmarshal([]byte(signedEventJSON), &event); err != nil {
@@ -76,6 +105,10 @@ func (a *AuthService) verifyNostrChallengeEvent(pubkey, signedEventJSON, purpose
 
 	if event.PubKey != pubkey {
 		return ErrInvalidCredentials
+	}
+
+	if err := a.checkEventOrigin(&event); err != nil {
+		return err
 	}
 
 	challengeValue := event.TagValue("challenge")

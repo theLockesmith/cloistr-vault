@@ -52,12 +52,20 @@ func newNostrKey(t *testing.T) nostrKey {
 
 func (k nostrKey) pub() string { return hex.EncodeToString(schnorr.SerializePubKey(k.priv.PubKey())) }
 
-// sign returns a signed kind 22242 event over challenge.
+var originTag = []string{auth.OriginEventTag, e2eOrigin}
+
+// sign returns a signed kind 22242 event over challenge, for the test site.
 func (k nostrKey) sign(t *testing.T, challenge string, extra ...[]string) string {
+	t.Helper()
+	return k.signTags(t, append([][]string{{"challenge", challenge}, originTag}, extra...)...)
+}
+
+// signTags returns a signed kind 22242 event with exactly these tags.
+func (k nostrKey) signTags(t *testing.T, tags ...[]string) string {
 	t.Helper()
 	ev := crypto.NostrEvent{
 		PubKey: k.pub(), CreatedAt: time.Now().Unix(), Kind: 22242,
-		Tags: append([][]string{{"challenge", challenge}}, extra...),
+		Tags: tags,
 	}
 	id, err := crypto.ComputeEventID(ev.PubKey, ev.CreatedAt, ev.Kind, ev.Tags, ev.Content)
 	if err != nil {

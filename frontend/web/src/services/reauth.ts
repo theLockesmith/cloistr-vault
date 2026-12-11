@@ -52,6 +52,9 @@ export async function proveWithPasskey(): Promise<string> {
   });
 }
 
+/** Names the site a signed event is for; the server refuses any other. */
+export const ORIGIN_EVENT_TAG = 'cloistr-vault-origin';
+
 export interface EventSigner {
   getPublicKey(): Promise<string>;
   signEvent(event: any): Promise<unknown>;
@@ -63,7 +66,7 @@ export async function proveWithNostr(signer: EventSigner): Promise<string> {
     kind: 22242,
     pubkey: await signer.getPublicKey(),
     created_at: Math.floor(Date.now() / 1000),
-    tags: [['challenge', challenge], [tag, '1']],
+    tags: [['challenge', challenge], [tag, '1'], [ORIGIN_EVENT_TAG, window.location.origin]],
     content: '',
   });
   return submit({ method: 'nostr', signed_event: JSON.stringify(signed) });

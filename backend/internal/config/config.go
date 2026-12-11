@@ -100,6 +100,8 @@ type SecurityConfig struct {
 // the dev server, e.g. http://localhost:3000 — not the API's own port, since
 // the browser is talking to the frontend.
 //
+// Origin is also the site address that signed Nostr sign-in events must name.
+//
 // Credentials are scoped to RPID: passkeys registered against localhost will
 // not work against vault.cloistr.xyz, and vice versa.
 type WebAuthnConfig struct {

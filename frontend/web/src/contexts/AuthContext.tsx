@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { withSignerRetry, isRetryableSignerError } from '@cloistr/ui';
 import { getServiceConfig } from '@cloistr/collab-common/config';
 import { deriveAuthKey, normalizeEmail } from '../crypto/vault';
-import { withProof } from '../services/reauth';
+import { ORIGIN_EVENT_TAG, withProof } from '../services/reauth';
 
 interface User {
   id?: string;
@@ -407,13 +407,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error('No Nostr browser extension found. Install one (for example nos2x or Alby), or sign in through the Cloistr signer.');
       }
       // NIP-42-style proof: sign a kind 22242 event carrying a one-time
-      // challenge from the server. The key never leaves the extension.
+      // challenge from the server and naming this site, which is what tells it
+      // apart from a relay login. The key never leaves the extension.
       const pubkey: string = await nostr.getPublicKey();
       const { data } = await axios.post('/auth/nostr/challenge', { public_key: pubkey });
       const signed = await nostr.signEvent({
         kind: 22242,
         created_at: Math.floor(Date.now() / 1000),
-        tags: [['challenge', data.challenge]],
+        tags: [['challenge', data.challenge], [ORIGIN_EVENT_TAG, window.location.origin]],
         content: '',
       });
       const response = await axios.post('/auth/login', {

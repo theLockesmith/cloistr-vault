@@ -61,6 +61,7 @@ func newE2EServerWithDB(t *testing.T) (*httptest.Server, *database.DB) {
 	db := pgtest.FreshDB(t)
 
 	authService := auth.NewAuthService(db.DB, nil)
+	authService.SetOrigin(e2eOrigin)
 	if err := authService.InitWebAuthn(e2eRPID, e2eOrigin, "Vault E2E"); err != nil {
 		t.Fatal(err)
 	}

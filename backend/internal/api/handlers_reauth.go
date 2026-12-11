@@ -55,6 +55,8 @@ func reauthError(c *gin.Context, err error) {
 		errors.New(codeReauthRequired, "Confirm it's you first", http.StatusForbidden).Abort(c)
 	case stderrors.Is(err, auth.ErrReauthFailed):
 		errors.New(codeReauthFailed, "Could not confirm it's you", http.StatusForbidden).Abort(c)
+	case stderrors.Is(err, auth.ErrClientOutdated):
+		errors.BadRequest(codeClientOutdated, msgClientOutdated).Abort(c)
 	case stderrors.Is(err, auth.ErrAuthUpgradeRequired):
 		errors.Conflict(codeAuthUpgradeRequired, "Sign out, sign in once with your password, then try again").Abort(c)
 	case stderrors.Is(err, auth.ErrInvalidAuthKey):

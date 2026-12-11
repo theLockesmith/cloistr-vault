@@ -17,7 +17,7 @@ func makeTestEvent(t *testing.T, privKey *btcec.PrivateKey, challengeValue strin
 	t.Helper()
 	pubKeyHex := hex.EncodeToString(btcschnorr.SerializePubKey(privKey.PubKey()))
 	createdAt := time.Now().Unix()
-	tags := [][]string{{"challenge", challengeValue}}
+	tags := [][]string{{"challenge", challengeValue}, {OriginEventTag, testOrigin}}
 
 	eventID, err := crypto.ComputeEventID(pubKeyHex, createdAt, 22242, tags, challengeValue)
 	if err != nil {

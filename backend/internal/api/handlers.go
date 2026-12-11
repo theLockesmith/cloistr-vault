@@ -68,6 +68,8 @@ func (h *Handlers) Register(c *gin.Context) {
 			errors.Conflict(errors.CodeResourceExists, "User already exists").Abort(c)
 		case auth.ErrInvalidAuthMethod:
 			errors.BadRequest(errors.CodeValidationFailed, "Invalid authentication method").Abort(c)
+		case auth.ErrClientOutdated:
+			errors.BadRequest(codeClientOutdated, msgClientOutdated).Abort(c)
 		case auth.ErrPasswordNotAccepted, auth.ErrInvalidAuthKey, auth.ErrKeyProofRequired:
 			errors.BadRequest(errors.CodeValidationFailed, err.Error()).Abort(c)
 		default:
@@ -82,6 +84,12 @@ func (h *Handlers) Register(c *gin.Context) {
 // codeAuthUpgradeRequired tells the web client to repeat an email sign-in
 // once with the password alongside the auth key (see auth.loginEmailUser).
 const codeAuthUpgradeRequired = "AUTH_UPGRADE_REQUIRED"
+
+// codeClientOutdated: the page must be reloaded before it can do this.
+const (
+	codeClientOutdated = "CLIENT_OUTDATED"
+	msgClientOutdated  = "This page is out of date. Reload it and try again."
+)
 
 // Login user
 func (h *Handlers) Login(c *gin.Context) {
@@ -124,6 +132,10 @@ func (h *Handlers) Login(c *gin.Context) {
 		}
 
 		user, token, err := h.authService.AuthenticateWithNostr(*req.NostrPubkey, *req.SignedEvent)
+		if stderrors.Is(err, auth.ErrClientOutdated) {
+			errors.BadRequest(codeClientOutdated, msgClientOutdated).Abort(c)
+			return
+		}
 		if err != nil {
 			errors.Unauthorized(errors.CodeAuthInvalid, "Nostr authentication failed").Abort(c)
 			return

@@ -68,7 +68,8 @@ export class VaultClient {
     const signedEvent = await this.signer.signEvent({
       pubkey,
       kind: 22242,
-      tags: [['challenge', challenge]],
+      // Names the site this is for; the server refuses any other.
+      tags: [['challenge', challenge], ['cloistr-vault-origin', new URL(this.baseUrl).origin]],
       content: '',
       created_at: Math.floor(Date.now() / 1000),
     });
@@ -88,8 +89,8 @@ export class VaultClient {
       }),
     });
     if (!loginResp.ok) {
-      const err = await loginResp.json() as { error?: string };
-      throw new Error(`Login failed: ${err.error ?? loginResp.status}`);
+      const err = await loginResp.json() as { message?: string; error?: string };
+      throw new Error(`Login failed: ${err.message ?? err.error ?? loginResp.status}`);
     }
     const { token, user } = await loginResp.json() as { token: string; user: VaultUser };
     this.token = token;
@@ -111,8 +112,8 @@ export class VaultClient {
       }),
     });
     if (!resp.ok) {
-      const err = await resp.json() as { error?: string };
-      throw new Error(`Registration failed: ${err.error ?? resp.status}`);
+      const err = await resp.json() as { message?: string; error?: string };
+      throw new Error(`Registration failed: ${err.message ?? err.error ?? resp.status}`);
     }
     return this.login();
   }

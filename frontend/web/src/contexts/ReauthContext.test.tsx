@@ -104,7 +104,7 @@ it('Cloistr sign-in: signs the tagged challenge, keeps nothing, disconnects', as
   expect(screen.queryByLabelText('Master password')).toBeNull();
   fireEvent.click(screen.getByText('connect'));
   expect(await screen.findByText('result: proof-1', {}, { timeout: 5000 })).toBeTruthy();
-  expect(JSON.parse(bodies()[0].signed_event)).toMatchObject({ kind: 22242, tags: [['challenge', 'c1'], ['confirm-tag', '1']] });
+  expect(JSON.parse(bodies()[0].signed_event)).toMatchObject({ kind: 22242, tags: [['challenge', 'c1'], ['confirm-tag', '1'], ['cloistr-vault-origin', window.location.origin]] });
   expect(providerProps).toHaveBeenCalledWith(expect.objectContaining({ storage: null, autoRestore: false }));
   await waitFor(() => expect(disconnect).toHaveBeenCalledTimes(1));
 });

@@ -36,6 +36,9 @@ var (
 	ErrLightningDisabled = errors.New("lightning login is disabled")
 	// ErrKeyProofRequired: a Nostr registration without a valid signed challenge.
 	ErrKeyProofRequired = errors.New("registration needs a challenge signed by this key")
+	// ErrClientOutdated: the signed event does not say which site it is for, as
+	// pages loaded before that was required do not.
+	ErrClientOutdated = errors.New("signed event does not name a site")
 )
 
 type AuthService struct {
@@ -44,6 +47,7 @@ type AuthService struct {
 	webauthn        *webauthn.WebAuthn
 	relayPrefs      *relayprefs.Client
 	challenges      ChallengeStore
+	origin          string // see SetOrigin
 }
 
 type Challenge struct {
@@ -61,6 +65,12 @@ func NewAuthService(db *sql.DB, relayPrefsClient *relayprefs.Client) *AuthServic
 		relayPrefs:      relayPrefsClient,
 		challenges:      newPGChallengeStore(db),
 	}
+}
+
+// SetOrigin sets the site address (scheme://host[:port]) that signed Nostr
+// events must name. Until it is set, every one of them is refused.
+func (a *AuthService) SetOrigin(origin string) {
+	a.origin = origin
 }
 
 // GetRecoveryService returns the recovery service for external use

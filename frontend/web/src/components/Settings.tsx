@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useVault } from '../contexts/VaultContext';
 import { useConfirmIdentity } from '../contexts/ReauthContext';
+import type { DeletionImpact } from '../contexts/AuthContext';
 import { PrfCancelledError, PrfUnsupportedError } from '../crypto/prf';
 import { canonicalCredentialId } from '../crypto/vault';
 import { Shield, Key, Zap, CheckCircle, AlertCircle, Search, ArrowLeft, Fingerprint, Plus, Trash2, Edit2, X, Mail } from 'lucide-react';
@@ -19,7 +20,7 @@ interface WebAuthnCredential {
 }
 
 export default function Settings() {
-  const { user, sessionMode, deleteAccount, verifyNIP05, lookupNIP05, registerWebAuthnCredential, listWebAuthnCredentials, deleteWebAuthnCredential, updateWebAuthnCredential, isWebAuthnAvailable } = useAuth();
+  const { user, sessionMode, deleteAccount, accountDeletionImpact, verifyNIP05, lookupNIP05, registerWebAuthnCredential, listWebAuthnCredentials, deleteWebAuthnCredential, updateWebAuthnCredential, isWebAuthnAvailable } = useAuth();
   const [registering, setRegistering] = useState(false);
   const [nip05Busy, setNip05Busy] = useState(false);
   const [nip05Input, setNip05Input] = useState('');
@@ -40,18 +41,42 @@ export default function Settings() {
   const [busyCredential, setBusyCredential] = useState<string | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [impact, setImpact] = useState<DeletionImpact | null>(null);
+  const [impactAcknowledged, setImpactAcknowledged] = useState(false);
+  const othersLose = !!impact && (impact.teams.length > 0 || impact.shared_folders.length > 0);
+
+  const loadImpact = async () => {
+    try {
+      setImpact(await accountDeletionImpact());
+      setImpactAcknowledged(false);
+    } catch {
+      setImpact(null);
+    }
+  };
+
+  useEffect(() => {
+    if (deleteConfirmText === 'DELETE') loadImpact();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deleteConfirmText === 'DELETE']);
   const navigate = useNavigate();
 
   const handleDeleteAccount = async () => {
-    if (deleteConfirmText !== 'DELETE') return;
+    if (deleteConfirmText !== 'DELETE' || !impact || (othersLose && !impactAcknowledged)) return;
     setDeleting(true);
     try {
-      const proof = await confirmIdentity();
+      const proof = await confirmIdentity('delete_account');
       if (!proof) return;
-      await deleteAccount(proof);
+      await deleteAccount(proof, {
+        acknowledged_teams: impact.teams.map((t) => t.id),
+        acknowledged_shared_folders: impact.shared_folders.map((f) => f.id),
+      });
       navigate('/login', { replace: true });
-    } catch {
-      // Error handled in context
+    } catch (error: any) {
+      // Something changed since the list was shown: show the new list.
+      if (error?.response?.data?.code === 'ACKNOWLEDGE_SHARED_LOSS') {
+        setImpact(error.response.data.impact);
+        setImpactAcknowledged(false);
+      }
     } finally {
       setDeleting(false);
     }
@@ -126,7 +151,7 @@ export default function Settings() {
 
     setRegistering(true);
     try {
-      const proof = await confirmIdentity();
+      const proof = await confirmIdentity('add_passkey');
       if (!proof) return;
       await registerWebAuthnCredential(newCredentialName.trim(), proof);
       setNewCredentialName('');
@@ -145,7 +170,7 @@ export default function Settings() {
     }
 
     try {
-      const proof = await confirmIdentity();
+      const proof = await confirmIdentity('remove_passkey');
       if (!proof) return;
       await deleteWebAuthnCredential(credentialId, proof);
       await loadCredentials();
@@ -673,9 +698,39 @@ export default function Settings() {
             onChange={(e) => setDeleteConfirmText(e.target.value)}
             autoComplete="off"
           />
+          {othersLose && impact && (
+            <div className="rounded-lg border border-red-500/40 p-3 space-y-2 text-sm" data-testid="deletion-impact">
+              <p className="font-medium">Other people will lose these too:</p>
+              <ul className="list-disc pl-5 space-y-1">
+                {impact.teams.map((t) => (
+                  <li key={t.id}>
+                    Team <strong>{t.name}</strong>: deleted for {t.other_members} other{' '}
+                    {t.other_members === 1 ? 'member' : 'members'}
+                    {t.shared_folders > 0 &&
+                      `, with the ${t.shared_folders} ${t.shared_folders === 1 ? 'folder' : 'folders'} shared in it`}
+                  </li>
+                ))}
+                {impact.shared_folders.map((f) => (
+                  <li key={f.id}>
+                    Shared folder <strong>{f.folder_name}</strong>
+                    {f.team_name ? ` (in team ${f.team_name})` : ''}: {f.other_people}{' '}
+                    {f.other_people === 1 ? 'person loses' : 'people lose'} access
+                  </li>
+                ))}
+              </ul>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={impactAcknowledged}
+                  onChange={(e) => setImpactAcknowledged(e.target.checked)}
+                />
+                <span>I understand these are removed for everyone listed</span>
+              </label>
+            </div>
+          )}
           <button
             onClick={handleDeleteAccount}
-            disabled={deleteConfirmText !== 'DELETE' || deleting}
+            disabled={deleteConfirmText !== 'DELETE' || deleting || !impact || (othersLose && !impactAcknowledged)}
             className="btn-primary w-full bg-red-600 hover:bg-red-700"
           >
             {deleting ? 'Deleting…' : 'Delete my account'}

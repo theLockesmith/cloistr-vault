@@ -35,13 +35,13 @@ func sessionUserID(c *gin.Context) (uuid.UUID, bool) {
 
 // requireReauth lets a request through only with a live proof for this user.
 // CheckReauthProof leaves the proof usable; SpendReauthProof uses it up.
-func requireReauth(check func(uuid.UUID, string) error) gin.HandlerFunc {
+func requireReauth(check func(userID uuid.UUID, proof, action string) error, action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userID, ok := sessionUserID(c)
 		if !ok {
 			return
 		}
-		if err := check(userID, c.GetHeader(reauthHeader)); err != nil {
+		if err := check(userID, c.GetHeader(reauthHeader), action); err != nil {
 			reauthError(c, err)
 			return
 		}
@@ -57,7 +57,7 @@ func reauthError(c *gin.Context, err error) {
 		errors.New(codeReauthFailed, "Could not confirm it's you", http.StatusForbidden).Abort(c)
 	case stderrors.Is(err, auth.ErrAuthUpgradeRequired):
 		errors.Conflict(codeAuthUpgradeRequired, "Sign out, sign in once with your password, then try again").Abort(c)
-	case stderrors.Is(err, auth.ErrInvalidAuthKey):
+	case stderrors.Is(err, auth.ErrInvalidAuthKey), stderrors.Is(err, auth.ErrUnknownReauthAction):
 		errors.BadRequest(errors.CodeValidationFailed, err.Error()).Abort(c)
 	case stderrors.Is(err, auth.ErrWebAuthnNotConfigured):
 		errors.ServiceUnavailable(errors.CodeServiceUnavailable, "WebAuthn not configured", 0).Abort(c)
@@ -121,6 +121,7 @@ func (h *Handlers) Reauth(c *gin.Context) {
 	}
 	var req struct {
 		Method      string          `json:"method" binding:"required"`
+		Action      string          `json:"action"`
 		AuthKey     *string         `json:"auth_key"`
 		SignedEvent string          `json:"signed_event"`
 		Credential  json.RawMessage `json:"credential"`
@@ -135,16 +136,16 @@ func (h *Handlers) Reauth(c *gin.Context) {
 	var err error
 	switch req.Method {
 	case "email":
-		proof, err = h.authService.ReauthWithEmail(userID, req.AuthKey)
+		proof, err = h.authService.ReauthWithEmail(userID, req.AuthKey, req.Action)
 	case "nostr":
-		proof, err = h.authService.ReauthWithNostr(userID, req.SignedEvent)
+		proof, err = h.authService.ReauthWithNostr(userID, req.SignedEvent, req.Action)
 	case "passkey":
 		response, parseErr := protocol.ParseCredentialRequestResponseBytes(req.Credential)
 		if parseErr != nil {
 			errors.BadRequest(errors.CodeInvalidInput, "Invalid credential response").Abort(c)
 			return
 		}
-		proof, err = h.authService.ReauthWithPasskey(userID, response)
+		proof, err = h.authService.ReauthWithPasskey(userID, response, req.Action)
 	default:
 		errors.BadRequest(errors.CodeValidationFailed, "Invalid method").Abort(c)
 		return
@@ -155,3 +156,12 @@ func (h *Handlers) Reauth(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"proof": proof})
 }
+
+// The actions a confirmation proof is for (see auth.Action*). Named here
+// because route setup has a local variable called auth.
+const (
+	actionAddPasskey         = auth.ActionAddPasskey
+	actionRemovePasskey      = auth.ActionRemovePasskey
+	actionRegenerateRecovery = auth.ActionRegenerateRecovery
+	actionDeleteAccount      = auth.ActionDeleteAccount
+)

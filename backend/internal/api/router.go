@@ -149,7 +149,8 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 	protected.Use(AuthMiddleware(authService, signerURL))
 	// Every route that changes how the account is signed in to or recovered
 	// takes one of these: a session alone must not be enough.
-	checkProof, spendProof := requireReauth(authService.CheckReauthProof), requireReauth(authService.SpendReauthProof)
+	checkProof := func(action string) gin.HandlerFunc { return requireReauth(authService.CheckReauthProof, action) }
+	spendProof := func(action string) gin.HandlerFunc { return requireReauth(authService.SpendReauthProof, action) }
 	{
 		// Authentication routes that require being logged in
 		auth := protected.Group("/auth")
@@ -286,18 +287,19 @@ func SetupRouter(authService *auth.AuthService, vaultService VaultService, folde
 		recovery := protected.Group("/recovery")
 		{
 			recovery.GET("/status", handlers.GetRecoveryStatus)
-			recovery.POST("/regenerate", spendProof, handlers.RegenerateRecoveryCodes)
+			recovery.POST("/regenerate", spendProof(actionRegenerateRecovery), handlers.RegenerateRecoveryCodes)
 		}
 
-		protected.DELETE("/account", spendProof, handlers.DeleteAccount)
+		protected.GET("/account/deletion-impact", handlers.AccountDeletionImpact)
+		protected.DELETE("/account", checkProof(actionDeleteAccount), handlers.DeleteAccount)
 
 		// WebAuthn routes (authenticated - for credential management)
 		webauthn := protected.Group("/user/webauthn")
 		{
-			webauthn.POST("/register/begin", checkProof, handlers.WebAuthnBeginRegistration)
-			webauthn.POST("/register/finish", ContentTypeMiddleware(), spendProof, handlers.WebAuthnFinishRegistration)
+			webauthn.POST("/register/begin", checkProof(actionAddPasskey), handlers.WebAuthnBeginRegistration)
+			webauthn.POST("/register/finish", ContentTypeMiddleware(), spendProof(actionAddPasskey), handlers.WebAuthnFinishRegistration)
 			webauthn.GET("/credentials", handlers.ListWebAuthnCredentials)
-			webauthn.DELETE("/credentials/:id", spendProof, handlers.DeleteWebAuthnCredential)
+			webauthn.DELETE("/credentials/:id", spendProof(actionRemovePasskey), handlers.DeleteWebAuthnCredential)
 			webauthn.PUT("/credentials/:id", ContentTypeMiddleware(), handlers.UpdateWebAuthnCredential)
 		}
 	}
@@ -377,7 +379,8 @@ func SetupTestRouter(authService *auth.AuthService, vaultService VaultService, f
 	// Protected routes
 	protected := router.Group("/api/v1")
 	protected.Use(AuthMiddleware(authService, "" /* signerURL disabled in tests */))
-	checkProof, spendProof := requireReauth(authService.CheckReauthProof), requireReauth(authService.SpendReauthProof)
+	checkProof := func(action string) gin.HandlerFunc { return requireReauth(authService.CheckReauthProof, action) }
+	spendProof := func(action string) gin.HandlerFunc { return requireReauth(authService.SpendReauthProof, action) }
 	{
 		auth := protected.Group("/auth")
 		{
@@ -497,17 +500,18 @@ func SetupTestRouter(authService *auth.AuthService, vaultService VaultService, f
 		recovery := protected.Group("/recovery")
 		{
 			recovery.GET("/status", handlers.GetRecoveryStatus)
-			recovery.POST("/regenerate", spendProof, handlers.RegenerateRecoveryCodes)
+			recovery.POST("/regenerate", spendProof(actionRegenerateRecovery), handlers.RegenerateRecoveryCodes)
 		}
 
-		protected.DELETE("/account", spendProof, handlers.DeleteAccount)
+		protected.GET("/account/deletion-impact", handlers.AccountDeletionImpact)
+		protected.DELETE("/account", checkProof(actionDeleteAccount), handlers.DeleteAccount)
 
 		webauthn := protected.Group("/user/webauthn")
 		{
-			webauthn.POST("/register/begin", checkProof, handlers.WebAuthnBeginRegistration)
-			webauthn.POST("/register/finish", spendProof, handlers.WebAuthnFinishRegistration)
+			webauthn.POST("/register/begin", checkProof(actionAddPasskey), handlers.WebAuthnBeginRegistration)
+			webauthn.POST("/register/finish", spendProof(actionAddPasskey), handlers.WebAuthnFinishRegistration)
 			webauthn.GET("/credentials", handlers.ListWebAuthnCredentials)
-			webauthn.DELETE("/credentials/:id", spendProof, handlers.DeleteWebAuthnCredential)
+			webauthn.DELETE("/credentials/:id", spendProof(actionRemovePasskey), handlers.DeleteWebAuthnCredential)
 			webauthn.PUT("/credentials/:id", handlers.UpdateWebAuthnCredential)
 		}
 	}

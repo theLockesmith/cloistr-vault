@@ -49,7 +49,7 @@ func TestPasskeyRegistration_ConcurrentFinish_OneChallengeOneCredential(t *testi
 
 	for round := 0; round < replayRounds; round++ {
 		var creation publicKeyOptions
-		proof := proveEmail(t, srv, token)
+		proof := proveEmail(t, srv, token, "add_passkey")
 		callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", token, proof, nil, http.StatusOK, &creation)
 
 		// replayFanout distinct passkeys, each answering the same challenge.
@@ -108,14 +108,14 @@ func TestPasskeyRegistration_FailedFinishSpendsChallenge(t *testing.T) {
 	token := emailAccount(t, srv)
 
 	var creation publicKeyOptions
-	proof := proveEmail(t, srv, token)
+	proof := proveEmail(t, srv, token, "add_passkey")
 	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/begin", token, proof, nil, http.StatusOK, &creation)
 
 	// An attestation over the wrong challenge fails validation.
 	callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", token, proof,
 		newAuthenticator(t).attestation(t, b64.EncodeToString([]byte("not-the-challenge"))), http.StatusBadRequest, nil)
 
-	proof = proveEmail(t, srv, token)
+	proof = proveEmail(t, srv, token, "add_passkey")
 	got := callProof(t, srv, http.MethodPost, "/api/v1/user/webauthn/register/finish", token, proof,
 		newAuthenticator(t).attestation(t, creation.PublicKey.Challenge), http.StatusBadRequest, nil)
 	if !strings.Contains(got, "session not found") {

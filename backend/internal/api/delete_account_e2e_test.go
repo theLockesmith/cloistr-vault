@@ -67,7 +67,7 @@ func rowsFor(t *testing.T, db *database.DB, userID string) map[string]int {
 // fill stores something in as many per-user places as the API reaches.
 func fill(t *testing.T, srv *httptest.Server, db *database.DB, token string) {
 	t.Helper()
-	addPasskey(t, srv, token, proveEmail(t, srv, token))
+	addPasskey(t, srv, token, proveEmail(t, srv, token, "add_passkey"))
 	call(t, srv, http.MethodPost, "/api/v1/folders", token, mustJSON(t, map[string]string{"name": "f"}), http.StatusCreated, nil)
 	call(t, srv, http.MethodPost, "/api/v1/tags", token, mustJSON(t, map[string]string{"name": "t"}), http.StatusCreated, nil)
 	call(t, srv, http.MethodPost, reauthPath+"/passkey/begin", token, nil, http.StatusOK, nil)
@@ -95,7 +95,7 @@ func TestDeleteAccount_OwnerDeletesEverything(t *testing.T) {
 		}
 	}
 
-	callProof(t, srv, http.MethodDelete, accountPath, token, proveEmail(t, srv, token), nil, http.StatusNoContent, nil)
+	callProof(t, srv, http.MethodDelete, accountPath, token, proveEmail(t, srv, token, "delete_account"), nil, http.StatusNoContent, nil)
 
 	if left := rowsFor(t, db, id); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
@@ -118,9 +118,9 @@ func TestDeleteAccount_RefusedWithoutFreshConfirmation(t *testing.T) {
 	callProof(t, srv, http.MethodDelete, accountPath, a, "made-up", nil, http.StatusForbidden, nil)
 
 	// B cannot use A's proof, and nothing in the request can name A.
-	aProof := proveEmail(t, srv, a)
+	aProof := proveEmail(t, srv, a, "delete_account")
 	callProof(t, srv, http.MethodDelete, accountPath, b, aProof, nil, http.StatusForbidden, nil)
-	callProof(t, srv, http.MethodDelete, accountPath+"?user_id="+aID, b, proveEmail(t, srv, b), mustJSON(t, map[string]string{"user_id": aID}), http.StatusNoContent, nil)
+	callProof(t, srv, http.MethodDelete, accountPath+"?user_id="+aID, b, proveEmail(t, srv, b, "delete_account"), mustJSON(t, map[string]string{"user_id": aID}), http.StatusNoContent, nil)
 	call(t, srv, http.MethodGet, "/api/v1/vault", a, nil, http.StatusOK, nil)
 	if rowsFor(t, db, aID)["users.id"] != 1 {
 		t.Fatal("A's account is gone")
@@ -128,7 +128,7 @@ func TestDeleteAccount_RefusedWithoutFreshConfirmation(t *testing.T) {
 
 	// A proof is spent by the deletion; a second one with it is refused.
 	c := emailAccount(t, srv)
-	proof := proveEmail(t, srv, c)
+	proof := proveEmail(t, srv, c, "delete_account")
 	callProof(t, srv, http.MethodDelete, accountPath, a, proof, nil, http.StatusForbidden, nil)
 	callProof(t, srv, http.MethodDelete, accountPath, c, proof, nil, http.StatusNoContent, nil)
 	callProof(t, srv, http.MethodDelete, accountPath, c, proof, nil, http.StatusUnauthorized, nil)

@@ -133,3 +133,31 @@ func TestTeamInvitation_OnlyTheInviteeAccepts(t *testing.T) {
 		t.Fatalf("%d members, want 3", n)
 	}
 }
+
+// A challenge asked for with an upper-case key is signed for by the same key
+// in lower case, as every Nostr event carries it, so sign-in must still work.
+func TestNostrChallengeTakesUpperCaseKey(t *testing.T) {
+	srv := newE2EServer(t)
+	priv, err := btcec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := hex.EncodeToString(schnorr.SerializePubKey(priv.PubKey()))
+	var c struct {
+		Challenge string `json:"challenge"`
+	}
+	call(t, srv, http.MethodPost, "/api/v1/auth/nostr/challenge", "", mustJSON(t, map[string]string{"public_key": strings.ToUpper(pub)}), http.StatusOK, &c)
+	ev := crypto.NostrEvent{PubKey: pub, CreatedAt: time.Now().Unix(), Kind: 22242,
+		Tags: [][]string{{"challenge", c.Challenge}, {"cloistr-vault-origin", e2eOrigin}}}
+	if ev.ID, err = crypto.ComputeEventID(ev.PubKey, ev.CreatedAt, ev.Kind, ev.Tags, ev.Content); err != nil {
+		t.Fatal(err)
+	}
+	digest, _ := hex.DecodeString(ev.ID)
+	sig, err := schnorr.Sign(priv, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev.Sig = hex.EncodeToString(sig.Serialize())
+	call(t, srv, http.MethodPost, "/api/v1/auth/login", "", mustJSON(t, map[string]string{
+		"method": "nostr", "nostr_pubkey": pub, "signed_event": string(mustJSON(t, ev))}), http.StatusOK, nil)
+}

@@ -72,7 +72,7 @@ func (s *SharingService) GetTeam(teamID, userID uuid.UUID) (*models.Team, error)
 	// Verify user is a member
 	var memberCount int
 	err := s.db.QueryRow(`
-		SELECT COUNT(*) FROM team_members WHERE team_id = $1 AND user_id = $2
+		SELECT COUNT(*) FROM team_members WHERE team_id = $1 AND user_id = $2 AND status = 'active'
 	`, teamID, userID).Scan(&memberCount)
 	if err != nil {
 		return nil, fmt.Errorf("failed to verify membership: %w", err)
@@ -112,7 +112,7 @@ func (s *SharingService) ListUserTeams(userID uuid.UUID) ([]models.Team, error) 
 		SELECT t.id, t.name, t.description, t.owner_id, t.created_at, t.updated_at
 		FROM teams t
 		JOIN team_members tm ON t.id = tm.team_id
-		WHERE tm.user_id = $1
+		WHERE tm.user_id = $1 AND tm.status = 'active'
 		ORDER BY t.name
 	`, userID)
 	if err != nil {
@@ -139,7 +139,7 @@ func (s *SharingService) ListUserTeams(userID uuid.UUID) ([]models.Team, error) 
 // GetTeamMembers returns all members of a team
 func (s *SharingService) GetTeamMembers(teamID uuid.UUID) ([]models.TeamMember, error) {
 	rows, err := s.db.Query(`
-		SELECT tm.id, tm.team_id, tm.user_id, tm.role, tm.joined_at,
+		SELECT tm.id, tm.team_id, tm.user_id, tm.role, tm.status, tm.joined_at,
 		       u.email
 		FROM team_members tm
 		JOIN users u ON tm.user_id = u.id
@@ -156,7 +156,7 @@ func (s *SharingService) GetTeamMembers(teamID uuid.UUID) ([]models.TeamMember, 
 		var member models.TeamMember
 		err := rows.Scan(
 			&member.ID, &member.TeamID, &member.UserID,
-			&member.Role, &member.JoinedAt, &member.Email,
+			&member.Role, &member.Status, &member.JoinedAt, &member.Email,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan member: %w", err)
@@ -172,7 +172,7 @@ func (s *SharingService) InviteToTeam(teamID, inviterID uuid.UUID, req *models.I
 	// Verify inviter has permission
 	var inviterRole string
 	err := s.db.QueryRow(`
-		SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2
+		SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2 AND status = 'active'
 	`, teamID, inviterID).Scan(&inviterRole)
 	if err != nil {
 		return nil, fmt.Errorf("not a team member")
@@ -213,14 +213,26 @@ func (s *SharingService) InviteToTeam(teamID, inviterID uuid.UUID, req *models.I
 // ErrNotInvitee: the invitation was addressed to someone else.
 var ErrNotInvitee = errors.New("this invitation is not for your account")
 
+// Membership states. A pending member is listed to the team's managers and
+// can see nothing of the team.
+const (
+	MemberActive  = "active"
+	MemberPending = "pending"
+)
+
 // AcceptTeamInvitation adds userID to the invitation's team, if the invitation
 // was addressed to one of userID's own sign-in identities (email or Nostr
 // key), is still pending and has not expired. The addressee is checked first,
 // so anyone else learns nothing about the invitation's state.
-func (s *SharingService) AcceptTeamInvitation(invitationID, userID uuid.UUID) error {
+//
+// A match on the account's Nostr key proves the invitee and joins at once. A
+// match on its email only shows the account registered that address (Vault
+// sends no mail to check it), so that membership is pending until the owner,
+// an admin or the inviter approves it. Returns the new membership's status.
+func (s *SharingService) AcceptTeamInvitation(invitationID, userID uuid.UUID) (string, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return fmt.Errorf("failed to begin transaction: %w", err)
+		return "", fmt.Errorf("failed to begin transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -231,32 +243,36 @@ func (s *SharingService) AcceptTeamInvitation(invitationID, userID uuid.UUID) er
 		FROM team_invitations WHERE id = $1 FOR UPDATE
 	`, invitationID).Scan(&inv.ID, &inv.TeamID, &inv.Role, &inv.Status, &inv.ExpiresAt, &inv.InvitedEmail, &inv.InvitedPubkey)
 	if err != nil {
-		return fmt.Errorf("invitation not found")
+		return "", fmt.Errorf("invitation not found")
 	}
 
-	addressed, err := invitedAccount(tx, userID, inv.InvitedEmail, inv.InvitedPubkey)
+	match, err := invitedAccount(tx, userID, inv.InvitedEmail, inv.InvitedPubkey)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !addressed {
-		return ErrNotInvitee
+	if match == "" {
+		return "", ErrNotInvitee
+	}
+	status := MemberActive
+	if match == matchEmail {
+		status = MemberPending
 	}
 
 	if inv.Status != "pending" {
-		return fmt.Errorf("invitation already %s", inv.Status)
+		return "", fmt.Errorf("invitation already %s", inv.Status)
 	}
 	if time.Now().After(inv.ExpiresAt) {
-		return fmt.Errorf("invitation expired")
+		return "", fmt.Errorf("invitation expired")
 	}
 
 	// Add user to team
 	_, err = tx.Exec(`
-		INSERT INTO team_members (id, team_id, user_id, role, joined_at)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO team_members (id, team_id, user_id, role, joined_at, status, invitation_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (team_id, user_id) DO NOTHING
-	`, uuid.New(), inv.TeamID, userID, inv.Role, time.Now())
+	`, uuid.New(), inv.TeamID, userID, inv.Role, time.Now(), status, inv.ID)
 	if err != nil {
-		return fmt.Errorf("failed to add member: %w", err)
+		return "", fmt.Errorf("failed to add member: %w", err)
 	}
 
 	// Update invitation status
@@ -264,16 +280,28 @@ func (s *SharingService) AcceptTeamInvitation(invitationID, userID uuid.UUID) er
 		UPDATE team_invitations SET status = 'accepted', accepted_at = $1 WHERE id = $2
 	`, time.Now(), invitationID)
 	if err != nil {
-		return fmt.Errorf("failed to update invitation: %w", err)
+		return "", fmt.Errorf("failed to update invitation: %w", err)
 	}
 
-	return tx.Commit()
+	// Already a member (ON CONFLICT): report the membership as it stands.
+	if err := tx.QueryRow(`SELECT status FROM team_members WHERE team_id = $1 AND user_id = $2`,
+		inv.TeamID, userID).Scan(&status); err != nil {
+		return "", fmt.Errorf("failed to read membership: %w", err)
+	}
+	return status, tx.Commit()
 }
 
-// invitedAccount reports whether an invitation to email or pubkey is addressed
-// to userID: one of its email sign-ins has that address (case and surrounding
-// space ignored), or one of its Nostr sign-ins has that key (hex or npub).
-func invitedAccount(tx *sql.Tx, userID uuid.UUID, email, pubkey *string) (bool, error) {
+// How an invitation matched the accepting account.
+const (
+	matchNostr = "nostr"
+	matchEmail = "email"
+)
+
+// invitedAccount reports how an invitation to email or pubkey is addressed to
+// userID: matchNostr if one of its Nostr sign-ins has that key (hex or npub),
+// else matchEmail if one of its email sign-ins has that address (case and
+// surrounding space ignored), else "".
+func invitedAccount(tx *sql.Tx, userID uuid.UUID, email, pubkey *string) (string, error) {
 	wantEmail := ""
 	if email != nil {
 		wantEmail = strings.ToLower(strings.TrimSpace(*email))
@@ -284,37 +312,43 @@ func invitedAccount(tx *sql.Tx, userID uuid.UUID, email, pubkey *string) (bool, 
 		if strings.HasPrefix(wantKey, "npub1") {
 			hexKey, err := identity.DecodeNpub(wantKey)
 			if err != nil {
-				return false, nil
+				return "", nil
 			}
 			wantKey = strings.ToLower(hexKey)
 		}
 	}
 	if wantEmail == "" && wantKey == "" {
-		return false, nil
+		return "", nil
 	}
 
 	rows, err := tx.Query(`SELECT type, identifier, COALESCE(nostr_pubkey, '') FROM auth_methods WHERE user_id = $1`, userID)
 	if err != nil {
-		return false, fmt.Errorf("failed to read sign-in methods: %w", err)
+		return "", fmt.Errorf("failed to read sign-in methods: %w", err)
 	}
 	defer rows.Close()
-	found := false
+	byEmail, byKey := false, false
 	for rows.Next() {
 		var typ, identifier, key string
 		if err := rows.Scan(&typ, &identifier, &key); err != nil {
-			return false, fmt.Errorf("failed to read sign-in methods: %w", err)
+			return "", fmt.Errorf("failed to read sign-in methods: %w", err)
 		}
 		switch {
 		case typ == "email" && wantEmail != "" && strings.ToLower(strings.TrimSpace(identifier)) == wantEmail:
-			found = true
+			byEmail = true
 		case key != "" && wantKey != "" && strings.ToLower(key) == wantKey:
-			found = true
+			byKey = true
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("failed to read sign-in methods: %w", err)
+		return "", fmt.Errorf("failed to read sign-in methods: %w", err)
 	}
-	return found, nil
+	switch {
+	case byKey:
+		return matchNostr, nil
+	case byEmail:
+		return matchEmail, nil
+	}
+	return "", nil
 }
 
 // --- Folder Sharing Operations ---
@@ -395,7 +429,7 @@ func (s *SharingService) GetSharedFolders(userID uuid.UUID) ([]models.SharedFold
 		JOIN vault_folders vf ON sf.folder_id = vf.id
 		JOIN users u ON sf.shared_by = u.id
 		WHERE sf.shared_with = $1
-		   OR sf.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1)
+		   OR sf.team_id IN (SELECT team_id FROM team_members WHERE user_id = $1 AND status = 'active')
 		ORDER BY sf.created_at DESC
 	`, userID)
 	if err != nil {
@@ -488,7 +522,7 @@ func (s *SharingService) CheckFolderAccess(folderID, userID uuid.UUID, requiredP
 	err = s.db.QueryRow(`
 		SELECT permission_level FROM shared_folders
 		WHERE folder_id = $1
-		AND (shared_with = $2 OR team_id IN (SELECT team_id FROM team_members WHERE user_id = $2))
+		AND (shared_with = $2 OR team_id IN (SELECT team_id FROM team_members WHERE user_id = $2 AND status = 'active'))
 		AND (expires_at IS NULL OR expires_at > NOW())
 		ORDER BY
 			CASE permission_level
@@ -507,4 +541,179 @@ func (s *SharingService) CheckFolderAccess(folderID, userID uuid.UUID, requiredP
 	}
 
 	return permissionLevels[actualPermission] >= requiredLevel, nil
+}
+
+// --- Pending memberships ---
+
+// ErrNotTeamManager: only the team's owner, an admin, or the member who sent
+// the invitation may approve or reject a pending membership.
+var ErrNotTeamManager = errors.New("only the team's owner, an admin or the inviter can do this")
+
+// ErrNoPendingMember: no pending membership with that id in that team.
+var ErrNoPendingMember = errors.New("no pending membership with that id")
+
+// SignInMethod is one way an account signs in, as shown to whoever approves it.
+type SignInMethod struct {
+	Type       string `json:"type"`                 // email, nostr
+	Identifier string `json:"identifier,omitempty"` // the address, or the key as npub
+}
+
+// PendingMember is a membership waiting for approval.
+type PendingMember struct {
+	ID           uuid.UUID      `json:"id"`
+	UserID       uuid.UUID      `json:"user_id"`
+	Role         string         `json:"role"`
+	RequestedAt  time.Time      `json:"requested_at"`
+	InvitedEmail string         `json:"invited_email,omitempty"`
+	InvitedBy    *uuid.UUID     `json:"invited_by,omitempty"`
+	SignIns      []SignInMethod `json:"sign_in_methods"`
+	Passkeys     int            `json:"passkeys"`
+}
+
+// isTeamManager reports whether actorID is an active owner or admin of teamID.
+func (s *SharingService) isTeamManager(teamID, actorID uuid.UUID) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`
+		SELECT count(*) FROM team_members
+		WHERE team_id = $1 AND user_id = $2 AND status = 'active' AND role IN ('owner', 'admin')
+	`, teamID, actorID).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("failed to check role: %w", err)
+	}
+	return n > 0, nil
+}
+
+// ListPendingMembers lists teamID's pending memberships that actorID may
+// decide: all of them for an owner or admin, otherwise those from invitations
+// actorID sent (while still an active member).
+func (s *SharingService) ListPendingMembers(teamID, actorID uuid.UUID) ([]PendingMember, error) {
+	manager, err := s.isTeamManager(teamID, actorID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`
+		SELECT tm.id, tm.user_id, tm.role, tm.joined_at, COALESCE(ti.invited_email, ''), ti.invited_by
+		FROM team_members tm
+		LEFT JOIN team_invitations ti ON ti.id = tm.invitation_id
+		WHERE tm.team_id = $1 AND tm.status = 'pending'
+		  AND ($3 OR (ti.invited_by = $2 AND EXISTS (
+		        SELECT 1 FROM team_members me WHERE me.team_id = $1 AND me.user_id = $2 AND me.status = 'active')))
+		ORDER BY tm.joined_at
+	`, teamID, actorID, manager)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list pending members: %w", err)
+	}
+	pending := []PendingMember{}
+	for rows.Next() {
+		var p PendingMember
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Role, &p.RequestedAt, &p.InvitedEmail, &p.InvitedBy); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("failed to scan pending member: %w", err)
+		}
+		pending = append(pending, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to list pending members: %w", err)
+	}
+	if !manager && len(pending) == 0 {
+		// Say the same whether or not there is anything to hide.
+		var member int
+		if err := s.db.QueryRow(`SELECT count(*) FROM team_members WHERE team_id = $1 AND user_id = $2 AND status = 'active'`,
+			teamID, actorID).Scan(&member); err != nil {
+			return nil, fmt.Errorf("failed to check membership: %w", err)
+		}
+		if member == 0 {
+			return nil, ErrNotTeamManager
+		}
+	}
+	for i := range pending {
+		if pending[i].SignIns, pending[i].Passkeys, err = s.signInsOf(pending[i].UserID); err != nil {
+			return nil, err
+		}
+	}
+	return pending, nil
+}
+
+func (s *SharingService) signInsOf(userID uuid.UUID) ([]SignInMethod, int, error) {
+	rows, err := s.db.Query(`SELECT type, identifier, COALESCE(nostr_pubkey, '') FROM auth_methods WHERE user_id = $1 ORDER BY type`, userID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to read sign-in methods: %w", err)
+	}
+	defer rows.Close()
+	methods := []SignInMethod{}
+	for rows.Next() {
+		var typ, identifier, key string
+		if err := rows.Scan(&typ, &identifier, &key); err != nil {
+			return nil, 0, fmt.Errorf("failed to read sign-in methods: %w", err)
+		}
+		m := SignInMethod{Type: typ}
+		switch {
+		case typ == "email":
+			m.Identifier = identifier
+		case key != "":
+			if npub, err := identity.EncodeNpub(key); err == nil {
+				m.Identifier = npub
+			} else {
+				m.Identifier = key
+			}
+		}
+		methods = append(methods, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("failed to read sign-in methods: %w", err)
+	}
+	var passkeys int
+	if err := s.db.QueryRow(`SELECT count(*) FROM webauthn_credentials WHERE user_id = $1`, userID).Scan(&passkeys); err != nil {
+		return nil, 0, fmt.Errorf("failed to count passkeys: %w", err)
+	}
+	return methods, passkeys, nil
+}
+
+// DecidePendingMember approves (makes active) or rejects (removes) the
+// pending membership memberID of teamID, if actorID is an active owner or
+// admin, or the active member who sent its invitation.
+func (s *SharingService) DecidePendingMember(teamID, memberID, actorID uuid.UUID, approve bool) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var invitedBy *uuid.UUID
+	err = tx.QueryRow(`
+		SELECT ti.invited_by FROM team_members tm
+		LEFT JOIN team_invitations ti ON ti.id = tm.invitation_id
+		WHERE tm.id = $1 AND tm.team_id = $2 AND tm.status = 'pending'
+		FOR UPDATE OF tm
+	`, memberID, teamID).Scan(&invitedBy)
+	if err == sql.ErrNoRows {
+		return ErrNoPendingMember
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read membership: %w", err)
+	}
+
+	var allowed bool
+	err = tx.QueryRow(`
+		SELECT EXISTS (SELECT 1 FROM team_members
+		               WHERE team_id = $1 AND user_id = $2 AND status = 'active'
+		                 AND (role IN ('owner', 'admin') OR $3::uuid = $2))
+	`, teamID, actorID, invitedBy).Scan(&allowed)
+	if err != nil {
+		return fmt.Errorf("failed to check role: %w", err)
+	}
+	if !allowed {
+		return ErrNotTeamManager
+	}
+
+	if approve {
+		_, err = tx.Exec(`UPDATE team_members SET status = 'active' WHERE id = $1`, memberID)
+	} else {
+		_, err = tx.Exec(`DELETE FROM team_members WHERE id = $1`, memberID)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to update membership: %w", err)
+	}
+	return tx.Commit()
 }

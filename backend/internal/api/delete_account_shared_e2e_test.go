@@ -37,6 +37,13 @@ func TestDeleteAccount_OwnerMustAcknowledgeWhatOthersLose(t *testing.T) {
 	team := create(t, srv, owner, "/api/v1/teams", map[string]string{"name": "Family"})
 	invite := create(t, srv, owner, "/api/v1/teams/"+team+"/invite", map[string]string{"email": memberEmail, "role": "member"})
 	call(t, srv, http.MethodPost, "/api/v1/invitations/"+invite+"/accept", member, nil, http.StatusOK, nil)
+	// An email-matched accept waits for the owner's approval (!192).
+	var pending pendingList
+	call(t, srv, http.MethodGet, "/api/v1/teams/"+team+"/pending", owner, nil, http.StatusOK, &pending)
+	if len(pending.Pending) != 1 {
+		t.Fatalf("pending list %+v", pending)
+	}
+	call(t, srv, http.MethodPost, "/api/v1/teams/"+team+"/pending/"+pending.Pending[0].ID+"/approve", owner, nil, http.StatusOK, nil)
 	lonely := create(t, srv, owner, "/api/v1/teams", map[string]string{"name": "Just me"})
 	_ = lonely
 

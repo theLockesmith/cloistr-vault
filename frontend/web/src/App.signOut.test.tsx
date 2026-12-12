@@ -30,6 +30,9 @@ let revoked: unknown[];
 let vaultLogoutHangs: boolean;
 
 beforeEach(async () => {
+  // The shared menu reads the signer and base domain from the runtime config
+  // (@cloistr/ui 0.51+), which a deployment serves as /config.js.
+  (window as any).__CLOISTR_CONFIG__ = { signerUrl: 'https://signer.test', baseDomain: 'cloistr.invalid', environment: 'production' };
   vi.clearAllMocks();
   localStorage.clear();
   revoked = [];
@@ -58,6 +61,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
+  document.getElementById('cloistr-signout-notice')?.remove();
   axios.defaults.adapter = originalAdapter;
   delete axios.defaults.headers.common['Authorization'];
   vi.unstubAllGlobals();
@@ -71,6 +75,9 @@ async function openAndUnlock() {
   expect(screen.getByDisplayValue('stored-secret')).toBeTruthy();
   fireEvent.click(document.querySelector('.cloistr-user-menu-trigger')!);
 }
+// From @cloistr/ui 0.52.2 the signer sign-out is the shared one (see
+// services/signerSession.ts), and so is its notice when the signer does not confirm.
+const signOutNotice = () => document.getElementById('cloistr-signout-notice')?.textContent ?? null;
 const signerCalls = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u) === LOGOUT).length;
 
 it('clears everything in the same click when neither server ever answers', async () => {
@@ -95,7 +102,7 @@ it.each([
   signerAnswer = answer;
   await openAndUnlock();
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sign Out' }));
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('did not confirm'), expect.anything()));
+  await waitFor(() => expect(signOutNotice()).toContain('did not confirm'));
   expect(screen.queryByText('Private item')).toBeNull();
   expect(signerCalls()).toBe(1);
 }, 60000);
@@ -109,9 +116,9 @@ it('gives up on a silent signer after five seconds and says so', async () => {
   vi.useFakeTimers();
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sign Out' }));
   await act(async () => { await vi.advanceTimersByTimeAsync(4900); });
-  expect(toast.error).not.toHaveBeenCalled();
+  expect(signOutNotice()).toBeNull();
   await act(async () => { await vi.advanceTimersByTimeAsync(200); });
-  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(signOutNotice()).toContain('did not confirm');
 }, 60000);
 
 it('still ends both sessions when all is well', async () => {
@@ -120,5 +127,6 @@ it('still ends both sessions when all is well', async () => {
   fireEvent.click(screen.getByRole('menuitem', { name: 'Sign Out' }));
   await waitFor(() => expect(revoked).toEqual(['Bearer token-1']));
   expect(signerCalls()).toBe(1);
+  expect(signOutNotice()).toBeNull();
   expect(toast.error).not.toHaveBeenCalled();
 }, 60000);

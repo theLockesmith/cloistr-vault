@@ -19,6 +19,9 @@ include:
   - project: 'coldforge/ci-templates'
     ref: main
     file: '/templates/kaniko-build.yml'
+  - project: 'coldforge/ci-templates'
+    ref: main
+    file: '/templates/vuln-gate.yml'
 
 
 
@@ -104,3 +107,11 @@ test:e2e:
     paths:
       - e2e/report/
     expire_in: 7 days
+
+# Red when a merge request adds a library with a known flaw. How to read it, and
+# how to let one pass: ci-templates, templates/vuln-gate.yml.
+vuln:go:
+  extends: .vuln-gate-go
+
+vuln:npm:
+  extends: .vuln-gate-npm

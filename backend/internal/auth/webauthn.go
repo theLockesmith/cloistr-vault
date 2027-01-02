@@ -209,30 +209,11 @@ func (a *AuthService) BeginWebAuthnLogin(email string) (*protocol.CredentialAsse
 		return nil, ErrWebAuthnNotConfigured
 	}
 
-	// Get user by email
-	var userID uuid.UUID
-	err := a.db.QueryRow("SELECT id FROM users WHERE email = $1", email).Scan(&userID)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, ErrUserNotFound
-		}
-		return nil, fmt.Errorf("database error: %w", err)
-	}
-
-	// Get user with credentials
-	user, err := a.getUserForWebAuthn(userID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get user: %w", err)
-	}
-
-	credentials, err := a.getWebAuthnCredentials(userID)
+	// An address without a passkey goes the same way, with a made-up one.
+	user, _, err := a.loginCandidate(email)
 	if err != nil {
 		return nil, err
 	}
-	if len(credentials) == 0 {
-		return nil, ErrNoCredentialsForUser
-	}
-	user.Credentials = credentials
 
 	// Begin login
 	options, session, err := a.webauthn.BeginLogin(user)
@@ -241,7 +222,7 @@ func (a *AuthService) BeginWebAuthnLogin(email string) (*protocol.CredentialAsse
 	}
 
 	// Store session
-	err = a.storeWebAuthnSession(userID, session, "authentication")
+	err = a.storeLoginSession(email, session)
 	if err != nil {
 		return nil, fmt.Errorf("failed to store session: %w", err)
 	}
@@ -277,39 +258,27 @@ func (a *AuthService) FinishWebAuthnLogin(email string, response *protocol.Parse
 		return nil, "", ErrWebAuthnNotConfigured
 	}
 
-	// Get user by email
-	var userID uuid.UUID
-	err := a.db.QueryRow("SELECT id FROM users WHERE email = $1", email).Scan(&userID)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, "", ErrUserNotFound
-		}
-		return nil, "", fmt.Errorf("database error: %w", err)
-	}
-
 	// Claim the challenge before validating: only one finish can hold it,
 	// and a failed finish has spent it.
-	session, err := a.claimWebAuthnSession(userID, "authentication")
+	session, err := a.claimLoginSession(email)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to get session: %w", err)
 	}
 
-	// Get user with credentials
-	user, err := a.getUserForWebAuthn(userID)
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to get user: %w", err)
-	}
-
-	credentials, err := a.getWebAuthnCredentials(userID)
+	user, known, err := a.loginCandidate(email)
 	if err != nil {
 		return nil, "", err
 	}
-	user.Credentials = credentials
+	userID := user.ID
 
 	// Finish login
 	credential, err := a.webauthn.ValidateLogin(user, *session, response)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to validate login: %w", err)
+	}
+	if !known {
+		// Cannot happen: a made-up passkey has no key to verify against.
+		return nil, "", ErrCredentialNotFound
 	}
 
 	// Update credential sign count and last used
@@ -662,11 +631,9 @@ func (a *AuthService) updateCredentialUsage(credentialID []byte, signCount uint3
 }
 
 func (a *AuthService) storeWebAuthnSession(userID uuid.UUID, session *webauthn.SessionData, ceremonyType string) error {
-	// Serialize session data
-	var buf bytes.Buffer
-	enc := gob.NewEncoder(&buf)
-	if err := enc.Encode(session); err != nil {
-		return fmt.Errorf("failed to encode session: %w", err)
+	data, err := encodeSession(session)
+	if err != nil {
+		return err
 	}
 
 	// Delete any existing session for this user and ceremony type
@@ -676,10 +643,10 @@ func (a *AuthService) storeWebAuthnSession(userID uuid.UUID, session *webauthn.S
 	}
 
 	// Store new session
-	_, err := a.db.Exec(`
+	_, err = a.db.Exec(`
 		INSERT INTO webauthn_sessions (id, user_id, session_data, ceremony_type, challenge, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6)`,
-		uuid.New(), userID, buf.Bytes(), ceremonyType, session.Challenge, time.Now().Add(5*time.Minute))
+		uuid.New(), userID, data, ceremonyType, session.Challenge, time.Now().Add(5*time.Minute))
 
 	return err
 }
@@ -719,26 +686,41 @@ func (a *AuthService) claimSession(query string, args ...interface{}) (*webauthn
 	return &session, nil
 }
 
-func (a *AuthService) storeDiscoverableSession(sessionID string, session *webauthn.SessionData) error {
+func encodeSession(session *webauthn.SessionData) ([]byte, error) {
 	var buf bytes.Buffer
-	enc := gob.NewEncoder(&buf)
-	if err := enc.Encode(session); err != nil {
-		return fmt.Errorf("failed to encode session: %w", err)
+	if err := gob.NewEncoder(&buf).Encode(session); err != nil {
+		return nil, fmt.Errorf("failed to encode session: %w", err)
 	}
+	return buf.Bytes(), nil
+}
 
-	// Discoverable sessions have no user for a per-user clear to reach, and
-	// the login page's passkey autofill issues one per visit, mostly never
-	// redeemed. Prune as we go (same grace as auth_challenges) so the table
-	// stays bounded by the issue rate.
+// pruneWebAuthnSessions deletes long expired sessions (same grace as
+// auth_challenges). Sign-in sessions have no user for a per-user clear to
+// reach, and the login page's passkey autofill issues one per visit, mostly
+// never redeemed. Pruning on each issue keeps the table bounded by the issue
+// rate.
+func (a *AuthService) pruneWebAuthnSessions() error {
 	if _, err := a.db.Exec(
 		`DELETE FROM webauthn_sessions WHERE expires_at < NOW() - INTERVAL '1 hour'`); err != nil {
 		return fmt.Errorf("prune webauthn sessions: %w", err)
 	}
+	return nil
+}
 
-	_, err := a.db.Exec(`
+func (a *AuthService) storeDiscoverableSession(sessionID string, session *webauthn.SessionData) error {
+	data, err := encodeSession(session)
+	if err != nil {
+		return err
+	}
+
+	if err := a.pruneWebAuthnSessions(); err != nil {
+		return err
+	}
+
+	_, err = a.db.Exec(`
 		INSERT INTO webauthn_sessions (id, session_data, ceremony_type, challenge, expires_at)
 		VALUES ($1, $2, $3, $4, $5)`,
-		sessionID, buf.Bytes(), "discoverable", session.Challenge, time.Now().Add(5*time.Minute))
+		sessionID, data, "discoverable", session.Challenge, time.Now().Add(5*time.Minute))
 
 	return err
 }

@@ -269,6 +269,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => axios.interceptors.response.eject(id);
   }, []);
 
+  // Counts the questions to the signer whether someone is signed in. Only the
+  // last one may change anything, and a sign-in or sign-out ends that one too:
+  // its late answer could put another person beside this one's token.
+  const signerQuestion = useRef(0);
+  const endSignerQuestion = () => {
+    signerQuestion.current += 1;
+  };
+
+  // Signed in some other way: an unreachable signer no longer matters, and must
+  // neither cover the vault nor be asked again. A layout effect, so that the
+  // error screen does not show first.
+  useLayoutEffect(() => {
+    endSignerQuestion();
+    if (user) setSignerProbeError(null);
+  }, [user]);
+
   // Keep probe-error state in a ref so the visibilitychange handler always
   // reads the current value without being torn down and re-registered on every
   // state change (the same pattern useRelayReconnect uses for authState).
@@ -451,6 +467,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * aborted it changes nothing, and a failure is returned, not recorded.
    */
   const doSignerProbe = async (signal?: AbortSignal): Promise<SignerProbeOutcome> => {
+    endSignerQuestion();
+    const question = signerQuestion.current;
+    const askedAt = Date.now();
+    const over = () => signal?.aborted || question !== signerQuestion.current;
     setSignerProbeError(null);
     // A sign-out in this browser that the signer never confirmed (it did not
     // answer) leaves the shared marker. Its session may still be alive: finish
@@ -558,7 +578,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         { attempts: 3, baseDelayMs: 300, maxDelayMs: 4000 },
       );
 
-      if (signal?.aborted) return 'none';
+      // Signed out in another app or tab since: the answer is from before that.
+      if (over() || signedOutAt() > askedAt) return 'none';
       if (signerUser !== null) {
         signerSinceRef.current = Date.now();
         setUser(signerUser);
@@ -576,6 +597,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       console.debug('Signer probe failed:', err);
       if (signal) return 'unreachable';
+      if (over()) return 'none';
       // withSignerRetry rethrows after all attempts are exhausted.
       // The error carries code='CONNECTION_FAILED', so isRetryableSignerError
       // is true — this was a transient failure, NOT a session invalidation.
@@ -614,6 +636,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const login = async (email: string, password: string) => {
+    endSignerQuestion();
     try {
       setLoading(true);
       // The master password decrypts the vault, so it never goes to the
@@ -657,6 +680,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const loginWithNostr = async (connected?: EventSigner, signal?: AbortSignal) => {
+    endSignerQuestion();
     try {
       // The spinner replaces the sign-in page, and with it the caller that
       // holds a connected signer; that caller shows its own wait.
@@ -730,6 +754,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const loginWithLightning = async (k1: string, signature: string, linkingKey: string) => {
+    endSignerQuestion();
     try {
       setLoading(true);
       const response = await axios.post('/auth/login', {
@@ -859,6 +884,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error('WebAuthn is not supported in this browser');
     }
 
+    endSignerQuestion();
     try {
       setLoading(true);
 
@@ -913,7 +939,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       toast.success('Successfully logged in with passkey!');
     } catch (error: any) {
-      const message = error.response?.data?.message || error.message || 'Passkey login failed';
+      // The server does not say whether an address has a passkey, so this is
+      // also what somebody without one gets: name the other ways in.
+      const message = error?.name === 'NotAllowedError'
+        ? 'No passkey was used. If you have none for this email address, sign in another way.'
+        : error.response?.data?.message || error.message || 'Passkey login failed';
       toast.error(message);
       throw error;
     } finally {
@@ -967,6 +997,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error('WebAuthn is not supported in this browser');
     }
 
+    endSignerQuestion();
     try {
       setLoading(true);
 
@@ -1023,6 +1054,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!credential) return 'aborted';
       picked = true;
 
+      endSignerQuestion();
       setLoading(true);
       try {
         await finishDiscoverableLogin(sessionId, credential);

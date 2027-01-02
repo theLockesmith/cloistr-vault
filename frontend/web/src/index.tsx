@@ -16,7 +16,12 @@ root.render(
     <ThemeProvider defaultTheme="system">
       <BrowserRouter>
         <App />
-        <Toaster position="top-right" />
+        <Toaster
+          // Below the 72 px header: over it, a notice hid Sign out and Settings,
+          // for as long as the mouse rested on it.
+          containerStyle={{ top: 80 }}
+          position="top-right"
+        />
       </BrowserRouter>
     </ThemeProvider>
   </React.StrictMode>

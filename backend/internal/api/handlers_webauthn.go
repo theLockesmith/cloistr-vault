@@ -112,10 +112,6 @@ func (h *Handlers) WebAuthnBeginLogin(c *gin.Context) {
 		switch err {
 		case auth.ErrWebAuthnNotConfigured:
 			errors.ServiceUnavailable(errors.CodeServiceUnavailable, "WebAuthn not configured", 0).Abort(c)
-		case auth.ErrUserNotFound, auth.ErrNoCredentialsForUser:
-			// One answer for both: anybody can ask this, and the page shows it, so
-			// it must not say whether the address has an account.
-			errors.NotFound(errors.CodeResourceNotFound, "No passkey sign-in for this email address").Abort(c)
 		default:
 			errors.InternalError(errors.CodeInternalError, "Failed to begin login").Abort(c)
 		}
@@ -217,8 +213,7 @@ func (h *Handlers) WebAuthnFinishLogin(c *gin.Context) {
 func handleWebAuthnLoginError(c *gin.Context, err error) {
 	// Errors arrive wrapped (by the service or go-webauthn); == missed them.
 	switch {
-	case stderrors.Is(err, auth.ErrSessionNotFound), stderrors.Is(err, auth.ErrUserNotFound):
-		// An unknown address answers as a known one without a sign-in under way.
+	case stderrors.Is(err, auth.ErrSessionNotFound):
 		errors.BadRequest(errors.CodeValidationFailed, "Login session not found - please start again").Abort(c)
 	case stderrors.Is(err, auth.ErrSessionExpired):
 		errors.BadRequest(errors.CodeValidationFailed, "Login session expired - please start again").Abort(c)

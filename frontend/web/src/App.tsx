@@ -85,8 +85,12 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 // Public Route component - redirects to dashboard if already authenticated
 function PublicRoute({ children }: { children: React.ReactNode }) {
   const { user, loading, sessionEnded } = useAuth();
+  const shown = React.useRef(false);
 
-  if (loading) {
+  // The spinner is for the start only. `loading` is also set while a sign-in
+  // runs; taking the form away then would lose what was typed and the chosen
+  // way to sign in whenever an attempt fails.
+  if (loading && !shown.current) {
     return (
       <div className="min-h-dvh flex items-center justify-center bg-cloistr-bg">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
@@ -98,6 +102,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to={sessionEnded?.returnTo ?? '/'} replace />;
   }
 
+  shown.current = true;
   return <>{children}</>;
 }
 

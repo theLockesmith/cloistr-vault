@@ -76,6 +76,8 @@ test:packages:
   script:
     - cd packages/vault-crypto && npm ci --no-audit --no-fund && npm run typecheck && npm test
     - cd ../vault-client && npm ci --no-audit --no-fund && npm run typecheck && npm test
+    # The browser walk's own check that it cannot reach the live site by accident.
+    - cd ../../e2e && npm ci --no-audit --no-fund && npx playwright test target.spec --project=desktop-1400
 
 lint:
   extends: [.go-lint, .cloistr-rules]
@@ -85,6 +87,7 @@ lint:
 # vault-core R48: the browser walk (e2e/) against a running Vault. Manual
 # only, so it adds nothing to the shared runners unless someone starts it.
 # Tests staging. To walk another Vault, the live one included, give VAULT_URL
+# and the same host in E2E_ALLOW_HOST (e2e/tests/target.ts)
 # when starting the job; every test makes and deletes its own throwaway account.
 test:e2e:
   stage: test

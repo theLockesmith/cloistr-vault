@@ -47,6 +47,9 @@ func spaHandler(webDir string) gin.HandlerFunc {
 			fileServer.ServeHTTP(c.Writer, c.Request)
 			return
 		}
+		// The page names the hashed files of one release: an old copy would go on
+		// running the old app after a deploy.
+		c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
 		c.File(filepath.Join(webDir, "index.html"))
 	}
 }

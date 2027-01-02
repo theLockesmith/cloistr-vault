@@ -229,6 +229,81 @@ test('adding a passkey says so and lists it without a reload (R39)', async ({ pa
   }
 });
 
+test('an email account reaches its settings and signs out from the open vault', async ({ page }) => {
+  const a = throwaway();
+  await signUp(page, a);
+  try {
+    await page.getByRole('link', { name: 'Settings' }).click();
+    await expect(page.locator('#delete-confirm')).toBeVisible();
+    await expect(page.locator('#masterPassword')).toHaveCount(0);
+    await expectNoSidewaysScroll(page);
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page).toHaveURL(/\/login/);
+    await page.reload();
+    await expect(page.locator('input[name=email]')).toBeVisible();
+    await signInForm(page, a);
+    await reachOpenVault(page, a);
+  } finally {
+    await deleteAccount(page, a);
+  }
+});
+
+test('passkey sign-in by email works, and an address without a passkey is told what to do', async ({ page }) => {
+  const a = throwaway();
+  await signUp(page, a);
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('WebAuthn.enable');
+    const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
+    });
+    await page.goto('/settings');
+    await reachSettings(page, a);
+    await page.getByRole('button', { name: 'Add Passkey' }).click();
+    await page.getByPlaceholder(/MacBook Touch ID/).fill('Walk key');
+    await page.getByRole('button', { name: 'Register Passkey' }).click();
+    const dialog = page.getByRole('dialog', { name: "Confirm it's you" });
+    await dialog.getByLabel('Master password').fill(a.password);
+    await dialog.getByRole('button', { name: 'Confirm with password' }).click();
+    await expect(page.getByText('Walk key', { exact: true })).toBeVisible();
+
+    // The passkey here answers every request by itself, so without this the
+    // sign-in page's autofill would sign in before the button is pressed.
+    await page.route('**/auth/webauthn/login/begin/discoverable', (route) => route.abort());
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page).toHaveURL(/\/login/);
+    await page.getByRole('button', { name: 'Passkey', exact: true }).click();
+    const signIn = page.getByRole('button', { name: 'Sign in with Email + Passkey' });
+
+    // Different addresses: the answer names one passkey for some, two for others.
+    for (let i = 0; i < 4; i++) {
+      await page.locator('#passkeyEmail').fill(`nobody-e2e-${Date.now()}-${i}@example.com`);
+      const begun = page.waitForResponse((r) => r.url().endsWith('/auth/webauthn/login/begin'));
+      await signIn.click();
+      expect((await begun).status()).toBe(200);
+      await expect(page.getByText('No passkey was used. If you have none for this email address, sign in another way.').first()).toBeVisible();
+      await expect(signIn).toBeEnabled();
+      await expect(page).toHaveURL(/\/login/);
+    }
+
+    await page.locator('#passkeyEmail').fill(a.email);
+    const finish = page.waitForResponse((r) => r.url().endsWith('/auth/webauthn/login/finish'));
+    await signIn.click();
+    expect((await finish).status()).toBe(200);
+    await expect(page).not.toHaveURL(/\/login/);
+    await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
+    await reachOpenVault(page, a);
+  } finally {
+    // Stopped while signed out: the account can only be deleted signed in.
+    if (/\/login/.test(page.url())) {
+      await page.goto('/login');
+      await signInForm(page, a);
+      await reachOpenVault(page, a);
+    }
+    await deleteAccount(page, a);
+  }
+});
+
 test.fixme('a Lock button locks at once (vault-keys K3, !206)', async () => {});
 
 /** Settings, past the lock screen when a full page load locked the vault. */

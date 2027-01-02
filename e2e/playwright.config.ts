@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 // VAULT_URL is the Vault under test: the CI service, a local compose stack,
-// or the live site. Every test makes its own throwaway account and deletes
+// or, with E2E_ALLOW_HOST, the live site. Every test makes its own throwaway account and deletes
 // it. The sign-in endpoints allow 30 requests a minute per address, so the
 // suite runs one test at a time.
 export default defineConfig({

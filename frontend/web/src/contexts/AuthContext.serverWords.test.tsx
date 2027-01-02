@@ -42,3 +42,22 @@ it.each([
   await run(result.current).catch(() => {});
   expect(vi.mocked(toast.error).mock.calls.map((c) => c[0])).toEqual([REASON]);
 });
+
+it('passkey sign-in with an email: says what to do when no passkey was used', async () => {
+  vi.mocked(axios.post).mockResolvedValue({ data: { publicKey: { challenge: 'AAAA', allowCredentials: [{ type: 'public-key', id: 'AAAA' }] } } });
+  const get = vi.fn().mockRejectedValue(new DOMException('See: https://www.w3.org/TR/webauthn-2/', 'NotAllowedError'));
+  Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get } });
+  try {
+    const { result } = renderHook(() => useAuth(), {
+      wrapper: ({ children }: any) => <MemoryRouter><AuthProvider>{children}</AuthProvider></MemoryRouter>,
+    });
+    await waitFor(() => expect(result.current.isWebAuthnAvailable).toBe(true));
+    await result.current.loginWithWebAuthn('a@example.invalid').catch(() => {});
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(toast.error).mock.calls.map((c) => c[0])).toEqual([
+      'No passkey was used. If you have none for this email address, sign in another way.',
+    ]);
+  } finally {
+    delete (navigator as any).credentials;
+  }
+});

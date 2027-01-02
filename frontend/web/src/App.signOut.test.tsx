@@ -143,3 +143,39 @@ it('somebody else has signed in to the signer since: it refuses, and the page sa
   expect(screen.queryByText('Private item')).toBeNull();
   expect(localStorage.getItem('vault_token')).toBeNull();
 }, 60000);
+
+describe('an account with only an email, which the shared menu shows nothing for', () => {
+  beforeEach(() => {
+    localStorage.setItem('vault_user', JSON.stringify({ id: 'a', email: 'a@example.invalid' }));
+  });
+  async function openEmailAccount() {
+    render(<BrowserRouter><App /></BrowserRouter>);
+    fireEvent.change(await screen.findByLabelText('Master Password'), { target: { value: PASSWORD } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock Vault' }));
+    await screen.findByText('Private item', {}, { timeout: 15000 });
+    expect(document.querySelector('.cloistr-user-menu-trigger')).toBeNull();
+  }
+
+  it('signs out from the open vault, without asking the signer', async () => {
+    await openEmailAccount();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(screen.queryByText('Private item')).toBeNull();
+    expect(localStorage.getItem('vault_token')).toBeNull();
+    expect(window.location.pathname).toBe('/login');
+    await waitFor(() => expect(revoked).toEqual(['Bearer token-1']));
+    expect(signerCalls()).toBe(0);
+  }, 60000);
+
+  it('reaches the settings with the vault still open', async () => {
+    await openEmailAccount();
+    fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/settings'));
+    expect(screen.queryByLabelText('Master Password')).toBeNull();
+  }, 60000);
+});
+
+it('an account with a key keeps only the shared menu', async () => {
+  await openAndUnlock();
+  expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+}, 60000);

@@ -78,6 +78,7 @@ func main() {
 	// Initialize services
 	authService := auth.NewAuthService(db.DB, relayPrefsClient)
 	authService.SetOrigin(cfg.WebAuthn.Origin)
+	authService.SetDecoySecret(cfg.Security.JWTSecret)
 
 	// Wire up WebAuthn. Without this every passkey endpoint returns
 	// ErrWebAuthnNotConfigured, because AuthService leaves its webauthn handle

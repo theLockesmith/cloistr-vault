@@ -69,6 +69,28 @@ func TestSPAHandler(t *testing.T) {
 	}
 }
 
+// A browser must ask for the page again after a release; hashed files never change.
+func TestSPAHandler_PageIsNotCached(t *testing.T) {
+	r, webDir := newSPATestRouter(t)
+	if err := os.MkdirAll(filepath.Join(webDir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "assets", "index-abc.js"), []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"/":                    "no-cache, no-store, must-revalidate",
+		"/login":               "no-cache, no-store, must-revalidate",
+		"/assets/index-abc.js": "public, max-age=31536000, immutable",
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := w.Header().Get("Cache-Control"); got != want {
+			t.Errorf("%s: Cache-Control = %q, want %q", path, got, want)
+		}
+	}
+}
+
 // TestSPAHandlerNoTraversal ensures path traversal cannot escape the web dir.
 func TestSPAHandlerNoTraversal(t *testing.T) {
 	r, _ := newSPATestRouter(t)

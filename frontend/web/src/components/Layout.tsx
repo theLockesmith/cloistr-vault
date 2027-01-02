@@ -1,5 +1,6 @@
 import React, { ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { LogOut, Settings } from 'lucide-react';
 import { Header, Footer } from '@cloistr/ui';
 import { getServiceConfig } from '@cloistr/collab-common/config';
 import { useAuth } from '../contexts/AuthContext';
@@ -8,6 +9,9 @@ import { endSignerSession } from '../services/signerSession';
 interface LayoutProps {
   children: ReactNode;
 }
+
+const HEADER_BUTTON =
+  'inline-flex items-center justify-center h-11 w-11 rounded-md text-cloistr-text-muted hover:text-cloistr-text hover:bg-cloistr-bg-hover';
 
 export default function Layout({ children }: LayoutProps) {
   const { user, logout, signerKeys } = useAuth();
@@ -43,7 +47,20 @@ export default function Layout({ children }: LayoutProps) {
           onSignIn: () => navigate('/login'),
           onLogout: logout,
         }}
-      />
+      >
+        {/* The shared menu shows nothing without a public key, which an
+            account with only an email does not have. */}
+        {isAuthenticated && !pubkey && (
+          <>
+            <Link to="/settings" aria-label="Settings" title="Settings" className={HEADER_BUTTON}>
+              <Settings className="h-5 w-5" aria-hidden="true" />
+            </Link>
+            <button type="button" aria-label="Sign out" title="Sign out" className={HEADER_BUTTON} onClick={() => void logout()}>
+              <LogOut className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </>
+        )}
+      </Header>
       </div>
 
       {/* Main content */}

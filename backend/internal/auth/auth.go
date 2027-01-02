@@ -49,6 +49,7 @@ type AuthService struct {
 	relayPrefs      *relayprefs.Client
 	challenges      ChallengeStore
 	origin          string // see SetOrigin
+	decoyKey        []byte // see SetDecoySecret
 }
 
 type Challenge struct {
@@ -65,6 +66,7 @@ func NewAuthService(db *sql.DB, relayPrefsClient *relayprefs.Client) *AuthServic
 		recoveryService: recovery.NewService(db),
 		relayPrefs:      relayPrefsClient,
 		challenges:      newPGChallengeStore(db),
+		decoyKey:        newDecoyKey(),
 	}
 }
 
